@@ -45,10 +45,11 @@ export function screenShowsTrustPanel(screen: string): boolean {
   return TRUST_PANEL.test(screen) || /do you trust the files in this folder|is this a project you created or one you trust|is this a project you trust/i.test(screen);
 }
 
-/** Keys that accept the panel. Newer panels default the cursor to "No, exit" —
- *  a bare Enter would quit claude — so step to "Yes" first when ❯ is on "No". */
-export function trustPanelAcceptKeys(screen: string): string[] {
-  return /❯\s*(\d\.\s*)?No\b/.test(screen) ? ["Down", "Enter"] : ["Enter"];
+/** The next key that accepts the panel. Newer panels default the cursor to "No, exit" — a bare Enter would quit
+ *  claude — so it steps to "Yes" first. One key per look: claude draws the panel a second time about 150 ms after the
+ *  first, with the cursor back on "No", so Enter is pressed only once ❯ was seen to have left it. */
+export function trustPanelKey(screen: string): "Down" | "Enter" {
+  return /❯\s*(\d\.\s*)?No\b/.test(screen) ? "Down" : "Enter";
 }
 
 export type TrustWatchDeps = Pick<PeerFirstTurnDeps, "statusOf" | "readScreen" | "pressKey" | "sleep" | "now" | "readyTimeoutMs" | "pollMs">;
@@ -68,8 +69,9 @@ export async function waitPastTrustPanel(deps: TrustWatchDeps, ready: () => bool
     if (!deps.statusOf() && deps.now() - lastTrustAnswer >= TRUST_ANSWER_COOLDOWN_MS) {
       const screen = await deps.readScreen().catch(() => /* harmless: an empty screen is looked at again */ "");
       if (screenShowsTrustPanel(screen)) {
-        lastTrustAnswer = deps.now();
-        for (const key of trustPanelAcceptKeys(screen)) await deps.pressKey(key).catch(() => { /* harmless: the screen is looked at again, and the panel is still there */ });
+        const key = trustPanelKey(screen);
+        if (key === "Enter") lastTrustAnswer = deps.now();
+        await deps.pressKey(key).catch(() => { /* harmless: the screen is looked at again, and the panel is still there */ });
       }
     }
     await deps.sleep(pollMs);
