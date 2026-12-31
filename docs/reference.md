@@ -1982,6 +1982,8 @@ The record of a healing is `<stateRoot>/patrol/heals/<fault>.json`, written only
 
 A crew is live with a sign of life in the last 30 minutes. One in `review`, which only waits for somebody to look, does not count, whatever its agent: nothing runs in it, its record is on disk and its messages wait in the mailbox. A codex thread ends with the daemon's app-server; the daemon attaches it again at its start when the crew showed life in the last 10 minutes, and otherwise when a message for it arrives. An opencode or claude crew runs in its own pane, which a restart does not touch.
 
+The tab of a Codex crew (`squadrant crew attach`) lives through the restart. The daemon ends the tab's connection before it stops the app-server, and waits up to 2 seconds for lines that are on their way to codex; any other connection still open after 2 more seconds is cut, so nothing holds the exit. The tab keeps each typed line until the daemon confirms that codex took it: what was typed while there was no daemon, or never confirmed, is sent in order once the tab is attached again. A line codex did not take is shown with the reason. After 60 seconds without a daemon the tab gives up and prints what was not sent. Not kept: an answer codex was still writing, and Ctrl-C.
+
 #### Taking a build back
 
 The build before stays as a whole folder beside the installed one (`node_modules/.squadrant-previous`), so going back needs neither npm nor a network. Patrol does it by itself when the daemon keeps crashing or restarts did not help, and the last update is less than 24 hours old. Then:
