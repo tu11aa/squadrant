@@ -3,6 +3,7 @@ import type { PlannerBoard, PlannerCard, PlannerEvent, PlannerGoalView, PlannerP
 import { dayOf, sayDay, sayDaysLeft } from "./days.js";
 import { FIX_TRIES, moreWork, tabOf } from "./board.js";
 import { FINDING_TRIES, MAX_ROUNDS, openOf, roundsOf } from "./rounds.js";
+import { countOpen, staysOpen } from "./follow-ups.js";
 import { planInReview } from "./plan-review.js";
 
 export function sayAge(ms: number): string {
@@ -40,7 +41,7 @@ export function goalLine(g: PlannerGoalView, today: string): string {
   const at = g.state === "open" ? g.phases?.find((p) => p.state !== "through") : undefined;
   const phase = at ? `, ${ofPhases(g, at.n)} ${PHASE[at.state]}` : "";
   const where = g.state === "open" && g.run?.where ? `; ${g.run.where.rows.map((r) => `${r.what.toLowerCase()} ${r.state === "unknown" ? "not known" : `${r.has} of ${r.of}`}`).join(", ")}` : "";
-  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${phase}${g.carried ? `, carried over ${g.carried}×` : ""}${where}${all}`;
+  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${g.followUps ? `, ${countOpen(g.followUps)}` : ""}${phase}${g.carried ? `, carried over ${g.carried}×` : ""}${where}${all}`;
 }
 
 function head(t: PlannerCard, b: PlannerBoard): string {
@@ -140,7 +141,7 @@ export function statusText(b: PlannerBoard): string {
       const w = t.waiting!;
       const pr = t.pr ? `, PR ${t.pr.number ? `#${t.pr.number} ` : ""}${t.pr.state}` : "";
       return `  ${head(t, b)} ${waitSays(t)}: ${oneLine(w.text)}${pr} (${sayAge(b.at - w.since)})${w.where ? `. Answer in ${w.where}` : ""}`;
-    }), ...goals.filter((g) => g.allDone).map((g) => `  goal ${g.id} "${oneLine(g.text)}": ${ALL_DONE}${g.leftOver ? " Its period is over: it can also be carried over or let go." : ""}`),
+    }), ...goals.filter((g) => g.allDone).map((g) => `  goal ${g.id} "${oneLine(g.text)}": ${ALL_DONE}${g.followUps ? ` ${staysOpen(g.followUps, p.name)}.` : ""}${g.leftOver ? " Its period is over: it can also be carried over or let go." : ""}`),
     ...goals.flatMap((g) => { const at = nextPhase(g); return at ? [`  goal ${g.id} "${oneLine(g.text)}": ${ofPhases(g, at.n)} can start: ${at.cards.filter((c) => c.startable).map((c) => inPhase(c, p.name)).join(", ")}`] : []; })]));
 
     const stuck = open.filter((t) => t.facts.includes("setup-failed"));
@@ -158,7 +159,7 @@ export function statusText(b: PlannerBoard): string {
     const today = mine.filter((t) => t.stage === "done" && t.endedAt && dayOf(t.endedAt) === b.today);
     out.push(...section("Done today", today.map((t) => `  ${head(t, b)}${t.facts.includes("session-open") ? `: ${FACT["session-open"]}` : ""}`)));
     out.push(...section("Backlog", open.filter((t) => t.stage === "backlog" && !stuck.includes(t)).map((t) =>
-      `  ${head(t, b)}${t.setup ? ": the commander judges it" : ""}${t.facts.includes("stopping") ? ": stopping at a safe point" : ""}${["captain", "crew"].includes(t.createdBy.role) ? ` (idea of a ${t.createdBy.role})` : ""}`)));
+      `  ${head(t, b)}${t.setup ? ": the commander judges it" : ""}${t.facts.includes("stopping") ? ": stopping at a safe point" : ""}${t.followUp?.goal && !t.goalId ? ` (follow-up of ${t.followUp.goal})` : ["captain", "crew"].includes(t.createdBy.role) ? ` (idea of a ${t.createdBy.role})` : ""}`)));
 
     for (const [name, h] of [["Goals today", "day"], ["Goals this week", "week"], ["Goals this month", "month"]] as const) {
       out.push(...section(name, goals.filter((g) => g.horizon === h && !g.leftOver).map((g) => `  ${goalLine(g, b.today)}`)));
@@ -177,6 +178,13 @@ export function eventsText(events: PlannerEvent[]): string {
     const who = e.by.role === "operator" && e.by.via === "commander" ? `operator, through the commander: "${oneLine(e.by.word ?? "", 80)}"` : e.by.via === "automatic" ? "automatic mode" : e.by.via === "patrol" ? "patrol" : e.by.role;
     return `${dayOf(e.at)} ${two(d.getHours())}:${two(d.getMinutes())} ${e.task ?? e.goal ?? ""} ${oneLine(e.text, 200)} (${who})`;
   }).join("\n");
+}
+
+/** t87: where it came from, and that it is the operator's to decide while it is in no goal. */
+function followUpLine(t: PlannerCard, b: PlannerBoard): string {
+  const { of, goal } = t.followUp!;
+  const mine = b.goals.flatMap((g) => g.followUps ?? []).find((f) => f.project === t.project && f.id === t.id);
+  return goal && mine ? `Follow-up of ${goal}: ${mine.says}. The operator leaves it, moves it into the goal or drops it` : `Follow-up of ${of}${goal ? `, from the work of ${goal}` : ""}`;
 }
 
 /** One task in full, for the session that asks about it and for the operator. */
@@ -204,7 +212,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`, ...checkLines(t).map((l) => `  ${l}`)] : []),
     ...(t.finishing ? [t.finishing.phase === "pre" ? "Its steps before review are being carried out:" : "Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
     ...roundLines(t),
-    ...(t.followUp ? [`Follow-up of ${t.followUp.of}${t.followUp.goal ? `, found in goal ${t.followUp.goal}` : ""}`] : []),
+    ...(t.followUp ? [followUpLine(t, b)] : []),
     ...(t.fixing && !t.finished ? [`Its session ${fixingNow(t)}. ${oneLine(t.fixing.reason)}`] : []),
     ...(t.parked ? [`Parked: ${t.parked.reason}. Automatic mode leaves it alone until the operator does something with it`] : []),
     ...(t.decided?.length ? ["Decided for the operator:", ...t.decided.map((d) => `  ${oneLine(d.choice)} Picked: ${oneLine(d.picked)}. Why: ${oneLine(d.why)}${d.undo ? ` To undo: ${oneLine(d.undo)}` : ""}`)] : []),

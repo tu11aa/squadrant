@@ -16,8 +16,8 @@ function prB(x,link){if(!x.pr)return '';var u=link&&safeUrl(x.pr.url),t=ic('pr',
  return u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'" class="b k pr '+esc(x.pr.state)+'">'+t+'</a>':bdg('k pr '+esc(x.pr.state),t);}
 
 /** The numbers of a run, as pills or as badges. */
-function runPills(n){return [['g',n.done,'done'],['gr',n.decided,n.decided===1?'choice made for you':'choices made for you'],['w',n.waits,n.waits===1?'waits for you':'wait for you'],['bl',n.rest,'at work or to come'],['o',n.unchecked,'not fully checked']].map(function(p){return '<span class="part '+(p[1]?p[0]:'o')+'"><i></i><b>'+p[1]+'</b> '+p[2]+'</span>';}).join('');}
-function nOf(G){var n={};['done','decided','waits','rest','unchecked','redone'].forEach(function(k){n[k]=sumOf(G,k);});return n;}
+function runPills(n){return [['g',n.done,'done'],['gr',n.decided,n.decided===1?'choice made for you':'choices made for you'],['w',n.waits,n.waits===1?'waits for you':'wait for you'],['bl',n.rest,'at work or to come'],['o',n.unchecked,'not fully checked']].concat(n.followUps?[['w',n.followUps,n.followUps===1?'follow-up open':'follow-ups open']]:[]).map(function(p){return '<span class="part '+(p[1]?p[0]:'o')+'"><i></i><b>'+p[1]+'</b> '+p[2]+'</span>';}).join('');}
+function nOf(G){var n={};['done','decided','waits','rest','unchecked','redone','followUps'].forEach(function(k){n[k]=sumOf(G,k);});return n;}
 
 /** One line per card of a goal in the run: how it stands, and what happened to it as badges. */
 function cardRows(g){var has=function(k,x){return (g[k]||[]).filter(function(y){return y.project===x.project&&y.id===x.id;});};
@@ -28,7 +28,8 @@ function cardRows(g){var has=function(k,x){return (g[k]||[]).filter(function(y){
   g.waits.map(function(x){return line(x,'w','hand',bdg('warn','waits for you'),'');}),
   g.rest.map(function(x){return line(x,'bl',/^at work|its steps/.test(x.says)?'play':'clock','<span class="b">'+esc(x.says)+'</span>','');}),
   g.live&&g.live.id&&!has('waits',g.live).length?[line(g.live,'g','live',bdg('','live check of the whole goal'),'')]:[],
-  (g.filed||[]).filter(function(x){return !['done','waits','rest'].some(function(k){return has(k,x).length;});}).map(function(x){return rowHtml('o','plus',M.by[x.project+'/'+x.id]?' data-showc="'+esc(x.project+'/'+x.id)+'"':' disabled','<small>'+esc(x.id)+'</small>'+esc(x.title),bdg('','new card, '+esc(x.says)),'');})).join('')||'<p class="hint">Nothing happened in it.</p>';}
+  (g.followUps||[]).map(function(x){return line(x,'w','flag',bdg('warn','follow-up')+'<span class="b">'+esc(x.says)+'</span>','');}),
+  (g.filed||[]).filter(function(x){return !['done','waits','rest','followUps'].some(function(k){return has(k,x).length;});}).map(function(x){return rowHtml('o','plus',M.by[x.project+'/'+x.id]?' data-showc="'+esc(x.project+'/'+x.id)+'"':' disabled','<small>'+esc(x.id)+'</small>'+esc(x.title),bdg('','new card, '+esc(x.says)),'');})).join('')||'<p class="hint">Nothing happened in it.</p>';}
 function goalHead(g){return '<div class="rgoal"><span class="num">'+esc(g.id)+'</span>'+esc(g.text)+(g.state==='open'?'':bdg(g.state==='reached'?'good':'',esc(g.state)))+(g.check&&g.check.verdict?bdg('','goal check: '+esc(g.check.verdict)):'')+'</div>';}
 
 /** An earlier run as one line. */
@@ -74,6 +75,7 @@ function runHtml(){var R=S.runs[V.group+'/'+S.run];
   (R.rebuilt?'<div class="q soft"><div class="who">'+ic('clock',13)+'Put together afterwards</div><p>This run is from before runs were kept. What waited for you then is not known.</p></div>':'')+
   G.map(function(g){var lc=g.live&&g.live.id&&M.by[g.live.project+'/'+g.live.id];return '<div class="rg" data-k="run:'+esc(g.id)+'">'+goalHead(g)+(g.note?'<p class="hint">'+esc(g.note)+'</p>':'')+
    part('Waiting for you','var(--warn)',g.waits.map(function(x){return row(x,p(x.says)+(x.where?'<p>Answer in '+esc(x.where)+'</p>':''));}))+
+   part('Follow-ups, left open','var(--warn)',(g.followUps||[]).map(function(x){return row(x,p(x.says));}))+
    part('Done','var(--good)',g.done.map(function(x){return row(x,p(x.did));}))+
    part('Decided for you','var(--f-records)',g.decided.map(function(x){return row(x,x.plan!==undefined?p('Its plan was accepted'+(x.review?' after a review by '+x.review:'')+': '+x.plan):'<dl><dt>The choice</dt><dd>'+esc(x.choice)+'</dd><dt>Picked</dt><dd>'+esc(x.picked)+'</dd><dt>Why</dt><dd>'+esc(x.why)+'</dd>'+(x.undo?'<dt>Undo</dt><dd>'+esc(x.undo)+'</dd>':'')+'</dl>');}))+
    part('Failed and sent back','var(--warn)',(g.redone||[]).map(function(x){return row(x,p(x.sentBack?'Sent back '+plural(x.sentBack,'time')+'.':'Not sent back.')+x.what.map(p).join(''));}))+

@@ -48,6 +48,15 @@ function goalLive(g){var c=liveCardOf(g),f=c&&c.finished,no=f&&f.check&&f.check.
  return '<div class="glive" data-k="glive"><b>Live check of the whole goal</b>'+(c?'<div class="bd"><a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(keyOf(c))+'">'+esc(c.id)+' · '+(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</a>'+(c.live?liveB(c,'open the report'):'')+'</div>'+
   (f?'<p>'+esc(no?'No live check was made: '+no:f.note)+'</p>':''):'<p>None yet. Automatic mode makes one when the other cards of a goal in its run are done.</p>')+'</div>';}
 
+/** What its work left open. A follow-up holds nothing up and never starts by itself: the operator leaves it, moves it in or drops it. */
+function followHtml(g){var L=followUpsOf(M,g),n=openFollowUps(M,g),k=goalKey(g),live=g.state==='open'||g.state==='reached';if(!L.length)return '';
+ return '<div class="glive gfu" data-k="gfu"><div class="dh"><b>Follow-ups · '+(n.length?n.length+' open':'none open')+'</b>'+(live&&n.length>1?'<button type="button" class="btn sm" data-gact="takeall" data-g="'+esc(k)+'">'+ic('plus',13)+'Move all '+n.length+' in</button>':'')+'</div>'+
+  '<p>'+(g.state==='reached'?'The goal is reached and these stay open. Moving one in opens the goal again.':'Left open by the work of this goal. They do not hold it up, and none starts by itself. Moved in, they become its next phase'+(runsItself(g)?', which Automatic starts at once. The live check of the whole goal runs again after it':'')+'.')+'</p>'+
+  L.map(function(c){var ck=keyOf(c),of=M.by[c.project+'/'+c.followUp.of],free=!ended(c)&&!c.goalId,o=goalOf(M,c);
+   return '<div class="gc" data-openc="'+esc(ck)+'" data-k="fu:'+esc(ck)+'" tabindex="0"><b>'+num(c)+esc(c.title)+'</b><div class="bd"><span class="b p" style="--c:'+lamp(c)[1]+'">'+(c.column==='backlog'&&!c.setup?'Backlog':lamp(c)[0])+'</span>'+
+    '<span class="b" title="'+esc(of?of.title:'')+'">'+(of&&of.checksGoal?'found by the live check '+esc(of.id):'left open by the review of '+esc(c.followUp.of))+'</span>'+(o?'<span class="b p" style="--c:'+hz(o)[2]+'">'+ic('target',12)+'moved to '+esc(o.id)+'</span>':'')+
+    (free?'<span class="gc-r">'+(live?btn('takein','Move in',{c:c}):'')+btn('drop','Drop',{ghost:1,c:c})+'</span>':'')+'</div></div>';}).join('')+'</div>';}
+
 function goalForm(g){var d=goalDraft(g),v=function(f){return d[f]===undefined?g[f]:d[f];},dirty=goalDirty(g),k=goalKey(g);
  return '<form id="gdf" class="gdf" data-k="gdf:'+esc(k)+'" novalidate><label class="f"><span>Goal</span><textarea id="gd-text" data-gd="text" rows="2" data-v="'+esc(v('text'))+'">'+esc(v('text'))+'</textarea></label>'+
   '<div class="two"><label class="f"><span>Period</span><select id="gd-hz" data-gd="horizon" data-v="'+v('horizon')+'">'+HZ.map(function(h){return opt(h[0],h[1],v('horizon'));}).join('')+'</select></label>'+
@@ -57,7 +66,7 @@ function goalDrawer(g){var k=goalKey(g),open=g.state==='open',late=g.leftOver,n=
  function b(act,label,pri){return '<button type="button" class="btn sm'+(pri?' pri':'')+'" data-gact="'+act+'" data-g="'+esc(k)+'">'+label+'</button>';}
  var acts=!open?b('reopen','Reopen',1):(late?b('carry','Carry over',!g.allDone)+b('letgo','Let go'):'')+(n?'':b('plan','Plan this goal'))+b('reach','Mark reached',g.allDone)+b('del','Delete');
  return side('Goal '+g.id,crumb()+'<h2>'+gnum(g)+esc(g.text)+'</h2>','<div class="bd"><span class="b p" style="--c:'+hz(g)[2]+'">'+ic('target',12)+hz(g)[1]+'</span>'+(open?'<span class="b'+(late?' warn':'')+'" title="'+g.deadline+'">'+ic('clock',12)+(late?'its period is over, ':'')+goalLeft(g)+'</span>':'<span class="b '+(g.state==='reached'?'good':'')+'">'+g.state.replace('-',' ')+'</span>')+
-   (g.carried?'<span class="b warn">'+ic('roll',12)+'carried over '+plural(g.carried,'time')+'</span>':'')+goalMark(g)+'<span class="b">'+(n?g.done+' of '+plural(n,'card')+' done':'no cards yet')+'</span></div>'+phasesHtml(g)+whereHtml(g)+goalLive(g)+
+   (g.carried?'<span class="b warn">'+ic('roll',12)+'carried over '+plural(g.carried,'time')+'</span>':'')+goalMark(g)+'<span class="b">'+(n?g.done+' of '+plural(n,'card')+' done':'no cards yet')+'</span></div>'+phasesHtml(g)+whereHtml(g)+goalLive(g)+followHtml(g)+
   (open?goalForm(g):'<dl class="rows"><dt>Last day</dt><dd>'+g.deadline+'</dd></dl>')+'<div class="acts">'+acts+'</div>'+
   '<div class="tabs" role="tablist">'+[['cards','Cards '+n],['ghist','History '+g.history.length]].map(function(t){return '<button type="button" role="tab" aria-selected="'+(tab===t[0])+'" class="'+(tab===t[0]?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div>'+
   '<div data-k="tab:'+tab+'">'+(tab==='cards'?(open?addHtml(g):'')+goalCards(g):histBody({events:g.history}))+'</div>','goal:'+k);}

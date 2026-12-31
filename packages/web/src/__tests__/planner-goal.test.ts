@@ -326,6 +326,57 @@ describe("one goal in the drawer (t64)", () => {
   });
 });
 
+describe("the follow-ups of a goal (t87)", () => {
+  const card = (id: string, o: object = {}) => ({ id, project: "alpha", title: `Card ${id}`, stage: "backlog", column: "backlog", light: "none", facts: [], createdAt: Number(id.slice(1)), updatedAt: 1, rollovers: 0, createdBy: { role: "daemon" }, ...o });
+  const ended = { stage: "done", column: "done", endedAt: 1 }, mine = { goal: "g1", goalId: "g1" };
+  const work = [card("t1", { ...mine, ...ended }), card("t2", { ...mine, ...ended, checksGoal: true })];
+  const left = (id: string, of = "t1", o: object = {}) => card(id, { followUp: { of, goal: "g1" }, ...o });
+  const all = goal({ linked: 2, done: 2, allDone: true });
+  const open = (g: object, tasks: object[]) => { const x = page([g, goal({ id: "g2", text: "Next" })], [...work, ...tasks]); x.P.openGoal("group:shop/g1"); return x; };
+  const section = (x: ReturnType<typeof page>) => /<div class="glive gfu"[^]*?(?=<form|<dl class="rows")/.exec(x.layer())?.[0] ?? "";
+
+  it("their number stands on the goal, beside Mark reached and when it is reached; none, nothing", () => {
+    expect(open(all, [left("t3"), left("t4", "t2")]).chip()).toMatch(/data-openg="group:shop\/g1"[^>]*>[^]*?2 follow-ups open<\/a>[^]*data-gact="reach"/);
+    expect(open({ ...all, state: "reached" }, [left("t3")]).chip()).toContain("1 follow-up open</a>");
+    for (const none of [[], [left("t3", "t1", ended)], [left("t3", "t1", { goal: "g2", goalId: "g2" })], [left("t3", "t1", { stage: "dropped", column: "dropped" })]]) expect(open(all, none).chip()).not.toContain("follow-up");
+  });
+  it("the drawer says where each came from, and what was decided about it", () => {
+    const h = section(open(all, [left("t3"), left("t4", "t2"), left("t5", "t1", ended), left("t6", "t1", { goal: "g2", goalId: "g2" })]));
+    expect(h).toContain("Follow-ups · 2 open");
+    const row = (id: string) => new RegExp(`data-k="fu:alpha/${id}"[^]*?(?=data-k="fu:|$)`).exec(h)![0];
+    expect(row("t3")).toMatch(/left open by the review of t1[^]*data-act="takein"[^]*data-act="drop"/);
+    expect(row("t4")).toContain("found by the live check t2");
+    expect(row("t6")).toContain("moved to g2");
+    for (const id of ["t5", "t6"]) expect(row(id)).not.toMatch(/data-act="takein"|data-act="drop"/);
+    expect(section(open(all, []))).toBe("");
+    // Only a goal that Automatic runs starts it and is checked live again.
+    expect(h).toContain("they become its next phase.</p>"); expect(h).not.toContain("runs again");
+  });
+  it("moves one in, or all of them one after the other", async () => {
+    const x = open(all, [left("t3"), left("t4")]);
+    expect(section(x)).toContain("Move all 2 in");
+    x.P.ACTS.takein(x.P.M().by["alpha/t3"]); await x.settle();
+    expect(x.sent).toEqual([{ type: "task.link", goal: "g1", id: "t3" }]);
+    const y = open(all, [left("t3"), left("t4")]);
+    y.P.GACTS.takeall(y.P.goalAt("group:shop/g1")); await y.settle(); await y.settle(); await y.settle();
+    expect(y.sent.map((a) => a.id)).toEqual(["t3", "t4"]);
+  });
+  it("a reached goal keeps them, and says that moving one in opens it again", () => {
+    const h = section(open({ ...all, state: "reached" }, [left("t3")]));
+    expect(h).toContain("Moving one in opens the goal again"); expect(h).toContain('data-act="takein"');
+    expect(section(open({ ...all, state: "let-go" }, [left("t3")]))).not.toContain('data-act="takein"');
+  });
+  it("the card says whose follow-up it is until it is in that goal, and shows with the goal's cards", () => {
+    const x = page([all], [...work, left("t3"), card("t9")]);
+    const of = (h: string, id: string) => h.slice(h.indexOf(`data-card="alpha/${id}"`)).split("data-card=")[1] ?? "";
+    expect(of(x.pl(), "t3")).toContain("follow-up of g1");
+    x.P.S.goal = x.P.goalAt("group:shop/g1"); x.P.render();
+    expect(x.pl()).toContain('data-card="alpha/t3"'); expect(x.pl()).not.toContain('data-card="alpha/t9"');
+    const y = page([all], [...work, left("t3", "t1", mine)]);
+    expect(of(y.pl(), "t3")).not.toContain("follow-up of");
+  });
+});
+
 describe("the live check, one click away (t64)", () => {
   const card = (o: object = {}) => ({ id: "t1", project: "alpha", title: "Build it", stage: "done", column: "done", light: "none", facts: [], createdAt: 1, updatedAt: 1, endedAt: 1, rollovers: 0, createdBy: { role: "operator" }, goal: "g1", goalId: "g1", ...o });
   const finished = (check: object) => ({ finished: { note: "n", at: 1, for: "operator", check: { at: 1, code: true, ...check } } });

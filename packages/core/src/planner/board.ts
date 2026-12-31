@@ -11,6 +11,7 @@ import { sideTitleFor } from "../side-session.js";
 import type { SessionActivity } from "../session-activity.js";
 import { dayOf, daysBetween } from "./days.js";
 import { whyNotAccept, whyNotDone } from "./fault-card.js";
+import { followUpOf, openFollowUps } from "./follow-ups.js";
 import { planInReview } from "./plan-review.js";
 import { ticketsOf } from "./tickets.js";
 import { phaseSays, toldLine } from "./told.js";
@@ -173,8 +174,8 @@ export function phasesOf(g: PlannerGoal, tasks: PlannerTask[]): PlannerPhase[] {
 export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day): PlannerGoalView {
   const linked = linkedTo(g, tasks);
   const daysLeft = daysBetween(today, g.deadline);
-  const phases = phasesOf(g, tasks);
-  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0, ...(phases.length ? { phases } : {}) };
+  const phases = phasesOf(g, tasks), followUps = openFollowUps(g, tasks);
+  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0, ...(phases.length ? { phases } : {}), ...(followUps.length ? { followUps } : {}) };
 }
 
 export function buildBoard(i: BoardInput): PlannerBoard {
@@ -209,10 +210,11 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     const due = t.sessionKept || (t.closing && (t.closing.failed || i.now - t.closing.at > CLOSING_MS));
     if (hasEnded(t) && due && !["none", "closed", "failed"].includes(light)) facts.push("session-open");
     const kids = i.tasks.filter((k) => k.project === t.project && k.parent === t.id && k.stage !== "dropped");
+    const left = followUpOf(t, i.tasks);
     const last = Math.max(f.activity?.at ?? 0, f.crew?.lastHeartbeat ?? 0);
     return {
       ...t, column: columnOf(t, waiting), light, facts,
-      ...(waiting ? { waiting } : {}), ...(goalId ? { goalId } : {}), ...(tells ? { tells } : {}),
+      ...(waiting ? { waiting } : {}), ...(goalId ? { goalId } : {}), ...(left ? { followUp: { of: left.of, ...(left.goal ? { goal: left.goal } : {}) } } : {}), ...(tells ? { tells } : {}),
       ...(kids.length ? { children: {
         total: kids.length, done: kids.filter((k) => k.stage === "done").length,
         finished: kids.filter((k) => k.stage !== "done" && k.finished).length, blocked: kids.filter((k) => k.question).length,

@@ -403,6 +403,23 @@ describe("what a healer reports", () => {
     await expect(x.report(id)).rejects.toThrow(/Something private is in the commits/);
     expect(x.card(id).finishing).toBeUndefined();
   });
+  it("nor what a review left open into the text of the pull request, which the gate never saw (t87)", async () => {
+    const x = world();
+    const says = (o: object) => { put("answer", `${JSON.stringify({ taskReview: { by: "x", card: "c", notes: "n", earlier: [], found: [], safe: true, ...o } })}\n`); };
+    const put = (file: string, text: string) => writeFileSync(join(x.dir, file), text);
+    x.yaml(`base: develop\npre-done:\n  - name: Review\n    run: cat ../answer\n    review: true\n  - name: Push\n    run: cat "$SQUADRANT_PR_BODY" > ../pushed\n`);
+    const id = await x.started(x.fault());
+    const found = ["seen in Blue-Shop too", "ada@corp.io is told twice", "it is slow"].map((what) => ({ level: "bug", where: "a.ts:1", what }));
+    says({ found });
+    await x.fix(id);
+    for (let i = 0; i < 3; i++) {
+      await x.until(() => !!x.card(id).fixing && !x.card(id).finishing, "the findings");
+      says({ earlier: found.map((_, n) => ({ id: `F${n + 1}`, state: "open", says: "still there" })) });
+      await x.report(id);
+    }
+    await x.until(() => existsSync(join(x.dir, "pushed")) && !x.card(id).finishing, "the push");
+    expect(readFileSync(join(x.dir, "pushed"), "utf-8")).toMatch(/## Known and left open\n\n[^\n]*\n\n- a\.ts:1: it is slow\n- 2 more, not described here\n$/);
+  });
   it("only from the healer of that fault, and not by a session that says so", async () => {
     const x = world();
     const f = x.fault(), id = await x.started(f);

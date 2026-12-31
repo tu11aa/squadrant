@@ -28,4 +28,4 @@ A session gets a round's findings with a small context: at 100k tokens or more i
 
 ## Not here
 
-The follow-ups of a goal on the board and in its report, and stacked pull requests, are cards of their own.
+The follow-ups of a goal on the board and in its report are in [their own design](2026-12-31-goal-follow-ups-design.md). Stacked pull requests are a card of their own.

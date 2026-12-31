@@ -236,14 +236,15 @@ verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (
   if (!g) throw new Error(`no goal '${a[0]}'`);
   return { type: "task.create", title: a[1] ?? g.text, text: `Plan this goal with the operator, then build it: ${g.text}`, difficulty: "hard", why: "a goal is planned first", start: true, goal: g.id, ticket: null };
 });
-goalCommand.command("list").description("Goals with their progress and their plan; --all adds the closed ones and every change").option(...PROJECT).option("--all", "with closed goals and history").option("--json", "as data")
+goalCommand.command("list").description("Goals with their progress, their plan and what their work left open; --all adds the closed ones and every change").option(...PROJECT).option("--all", "with closed goals and history").option("--json", "as data")
   .action(async (o: Opts) => {
     const b = await plannerBoard([plannerProject(s(o, "project"))]);
-    const goals = b.goals.filter((g) => o.all || g.state === "open");
+    const goals = b.goals.filter((g) => o.all || g.state === "open" || (g.state === "reached" && g.followUps));
     if (o.json) { console.log(JSON.stringify(goals, null, 2)); return; }
     for (const g of goals) {
       console.log(`${goalLine(g, b.today)} [${g.horizon}]${g.leftOver ? (g.allDone ? ": left over, or carry it over, or let it go" : ": left over, carry over or let go?") : g.state === "open" ? "" : `: ${g.state}`}`);
       for (const l of phaseLines(g, plannerProject(s(o, "project")))) console.log(`    ${l}`);
+      for (const f of g.followUps ?? []) console.log(`    follow-up ${f.project === plannerProject(s(o, "project")) ? "" : `${f.project}/`}${f.id} "${f.title}", ${f.says}`);
       if (o.all) for (const h of g.history) console.log(chalk.dim(`    ${dayOf(h.at)} ${h.text} (${h.by.role})`));
     }
     if (!goals.length) console.log("No open goals.");

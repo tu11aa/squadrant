@@ -9,7 +9,7 @@ import {
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
   type ContextBudget, type PlannerOp, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes, patrolHealers, patrolHealsPerDay } from "@squadrant/shared";
-import { isOverloaded, readRunState, type CleanNames } from "@squadrant/patrol";
+import { isOverloaded, privateIn, readRunState, type CleanNames } from "@squadrant/patrol";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
 import { captainPaneAllows } from "../daemon/captain-noise.js";
@@ -20,6 +20,7 @@ import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, moreWork, oldStep, o
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
+import { knownOpen, staysOpen } from "./follow-ups.js";
 import { createPatrol } from "./patrol-run.js";
 import type { PlanReviewResult } from "./plan-review.js";
 import { asksForWork, keptOf } from "./review.js";
@@ -896,13 +897,17 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   /** What the commands know about the task. Only ever variables: a title is never part of a command. */
-  function stepEnv(t: PlannerTask, c: PlannerCheck, pr?: string): Record<string, string> {
+  async function stepEnv(t: PlannerTask, c: PlannerCheck, pr?: string): Promise<Record<string, string>> {
     // Without a text both stay empty: the title of a task is private.
     const text = c.prText ? readFileSync(c.prText, "utf-8") : "";
     const [title, ...body] = text.split("\n");
     const file = join(runsDir(t), "pr-body.md");
     mkdirSync(runsDir(t), { recursive: true });
-    writeFileSync(file, `${body.join("\n").trim()}\n`);
+    // What its reviews left open goes along (t87); without a text of its own there is nothing to add it to. The gate looked
+    // at the session's text only, so these words are looked at here.
+    const names = await cleanNames(t.project);
+    const parts = [body.join("\n").trim(), text && knownOpen(t, store.list(t.project), (x) => privateIn(x, names).length > 0)].filter(Boolean);
+    writeFileSync(file, `${parts.join("\n\n")}\n`);
     return {
       SQUADRANT_PROJECT: t.project, SQUADRANT_TASK: t.id, SQUADRANT_BRANCH: c.branch ?? "", SQUADRANT_SHA: c.sha ?? "", SQUADRANT_BASE: c.base ?? "",
       SQUADRANT_PR: pr ?? "", SQUADRANT_PR_TITLE: title.trim(), SQUADRANT_PR_BODY: file,
@@ -956,8 +961,9 @@ export function createPlanner(deps: PlannerDeps) {
       // A merged one counts only when this run merged it: on a branch that is used again it is an old one.
       const mergedNow = (url: string) => { const p = store.get(project, id)?.pr; return p?.url === url && p.state === "merged" && p.at >= run.at; };
       const before = command ? await host?.prOf(c.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
+      const env = command ? await stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined) : {};
       if (stop.signal.aborted) return;
-      const ran = command ? runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile, signal: stop.signal }) : Promise.resolve();
+      const ran = command ? runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env, timeoutMs: s.timeoutMs, logFile, signal: stop.signal }) : Promise.resolve();
       if (!await reviewed(await ran.then(() => undefined, (e: Error) => e))) return;
       const pr = await host?.prOf(c.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
       if (pr) internal.workflowPr(project, id, pr.url, pr.state, pr.draft);
@@ -1334,7 +1340,7 @@ export function createPlanner(deps: PlannerDeps) {
     patrol.tick();
     announce(now);
     // Not on the tab of the task done last: that one closes in a moment and takes the notice with it.
-    for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
+    for (const p of projects()) for (const { goal, task, followUps } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?${followUps ? ` ${staysOpen(followUps, task.project)}.` : ""}`);
     for (const p of projects()) for (const { goal, phase, project } of internal.phasesReady(p)) {
       if (auto.startsItself(project, goal)) continue;
       const says = `Goal "${goal.text}" [${goal.id}]: phase ${phase.n} can start: ${phase.cards.filter((c) => c.startable).map((c) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${c.title}"`).join(", ")}.`;
