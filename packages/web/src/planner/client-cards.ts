@@ -193,7 +193,7 @@ var PHASE={through:'finished',running:'in work',ready:'can start',waits:'waits f
 function heldHtml(g){return g.phases.map(function(p){return p.held?'<div class="q"><p>'+ic('layers',13)+' '+esc(p.held)+'</p></div>':'';}).join('');}
 function phasesHtml(g){if(g.state!=='open'||!g.phases)return '';var go=runsItself(g)?undefined:g.phases.filter(function(p){return p.state==='ready';})[0],n=go?go.cards.filter(function(c){return c.startable;}).length:0;
  return '<div class="phs">'+g.phases.map(function(p){var d=p.cards.filter(function(c){return c.through;}).length;
-  return '<span class="ph '+p.state+'" title="Phase '+p.n+', '+PHASE[p.state]+': '+esc(p.cards.map(function(c){return c.title+(c.through?' ✓':'');}).join(', '))+'"><b>'+p.n+'</b>'+(p.state==='through'?ic('check',11):'')+(d&&p.state!=='through'?d+'/':'')+p.cards.length+'</span>';}).join('')+'</div>'+heldHtml(g)+
+  return '<span class="ph '+p.state+'" title="Phase '+p.n+', '+(p.held&&p.state==='waits'?'cannot start yet':PHASE[p.state])+': '+esc(p.cards.map(function(c){return c.title+(c.through?' ✓':'');}).join(', '))+'"><b>'+p.n+'</b>'+(p.state==='through'?ic('check',11):'')+(d&&p.state!=='through'?d+'/':'')+p.cards.length+'</span>';}).join('')+'</div>'+heldHtml(g)+
   (go?'<div class="ga"><button type="button" class="btn sm pri" data-gact="start" data-g="'+esc(goalKey(g))+'">'+ic('play',12)+'Start phase '+go.n+' · '+n+(n===1?' card':' cards')+'</button></div>':'');}
 /** t57: the three facts about its work, for the operator who marks it reached. */
 function whereHtml(g){var w=g.state==='open'&&g.run&&g.run.where;if(!w)return '';

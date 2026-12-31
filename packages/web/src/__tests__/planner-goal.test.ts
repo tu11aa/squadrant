@@ -104,7 +104,7 @@ describe("the plan of a goal (#1342)", () => {
 
   it("says why a phase cannot start yet, without a button (t94)", () => {
     const x = page([goal({ phases: [plan[0], { n: 2, state: "waits", held: 't3: It needs t1 "<A>" and t2.', cards: cards(1, { startable: false }) }] })]);
-    expect(x.chip()).toContain("It needs t1 &quot;&lt;A&gt;&quot; and t2."); expect(x.chip()).not.toContain('data-gact="start"');
+    expect(x.chip()).toContain("It needs t1 &quot;&lt;A&gt;&quot; and t2."); expect(x.chip()).toContain('title="Phase 2, cannot start yet: '); expect(x.chip()).not.toContain('data-gact="start"');
   });
   it("a card that builds on another one names it while that is not merged (t94)", () => {
     const lower = (state: string) => card({ id: "t1", title: "Low", pr: { url: "https://github.com/o/r/pull/41", number: 41, state, at: 1 } }), upper = (o: object = {}) => card({ id: "t2", title: "Up", stack: { on: "t1", branch: "b", into: "develop" }, ...o });
