@@ -110,7 +110,7 @@ describe("the plan of a goal (#1342)", () => {
     const lower = (state: string) => card({ id: "t1", title: "Low", pr: { url: "https://github.com/o/r/pull/41", number: 41, state, at: 1 } }), upper = (o: object = {}) => card({ id: "t2", title: "Up", stack: { on: "t1", branch: "b", into: "develop" }, ...o });
     const x = page([goal()], [lower("open"), upper()]);
     expect(x.pl()).toContain("on t1 · #41"); expect(x.pl()).toContain("It goes into develop after that one");
-    x.P.openCard("alpha/t2"); expect(x.layer()).toContain("<dt>Builds on</dt>");
+    x.P.openCard("alpha/t2"); expect(x.layer()).toContain("<dt>Builds on</dt>"); x.P.closeOne();
     expect(page([goal()], [lower("merged"), upper()]).pl()).not.toContain("on t1 ·");
     const back = page([goal()], [lower("open"), upper({ column: "progress", stage: "progress", light: "working", doneWord: { at: 1, by: {} }, fixing: { phase: "review", step: "t1, which it builds on, has changed", reason: "Merge it", at: 1, n: 0, below: true } })]).pl();
     expect(back).toContain("Changed below this card"); expect(back).toContain("It is done again after this"); expect(back).not.toContain("of 3");
