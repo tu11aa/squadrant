@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { addItem, findItems, showItem } from "../catalog.js";
+import { addItem, findItems, showItem, supersede } from "../catalog.js";
 import { applyMoves, toMove } from "../move.js";
 import { renderPage } from "../page.js";
 import { PAGE_SCRIPT } from "../page-client.js";
@@ -67,7 +67,7 @@ it("a file the operator keeps stays listed inside a folder that can be swept", (
 /** Two files, "Alpha spec" with a note and a feature, and a plain one; their folder then becomes one report. */
 function folded(): string {
   const a = w.put("alpha/artifacts/odd/a.md");
-  addItem(w.ctx, a, { kind: "spec", title: "Alpha spec", meta: { task: "t77", features: "billing" } });
+  addItem(w.ctx, a, { kind: "spec", title: "Alpha spec", meta: { task: "t77", pr: "12", features: "billing" } });
   addItem(w.ctx, w.put("alpha/artifacts/odd/b.md"), { kind: "brief", title: "Other" });
   go("alpha/artifacts/odd", "alpha/artifacts/reports/odd");
   return live()[0].id;
@@ -84,6 +84,32 @@ it("a file's title, notes and kind still find it once its folder is one document
   expect(found(["Other"])).toEqual([[id, ["b.md"]]]);
   expect(found(["Alpha spec", "Other"])).toEqual([]);
   expect(found(["nowhere"])).toEqual([]);
+});
+
+it("a file nobody had sorted answers too, whether its folder was moved or given a kind where it is", () => {
+  const a = addItem(w.ctx, w.put("alpha/artifacts/odd/a.md"), { title: "Alpha spec", proposeKind: "cv", meta: { task: "t77" } });
+  go("alpha/artifacts/odd", "alpha/artifacts/reports/odd");
+  const b = addItem(w.ctx, w.put("alpha/artifacts/misc/b.md"), { title: "Beta spec", meta: { features: "billing" } });
+  const misc = addItem(w.ctx, path.join(w.ws, "alpha/artifacts/misc"), { kind: "report" });
+  scan(w.ctx);
+  expect(listed()).toEqual(["alpha/artifacts/misc", "alpha/artifacts/reports/odd"]);
+  const odd = live().find((i) => i.id !== misc.id)!;
+  for (const words of [["Alpha spec"], ["t77"]]) expect(found(words), words[0]).toEqual([[odd.id, ["a.md"]]]);
+  for (const words of [["Beta spec"], ["billing"]]) expect(found(words), words[0]).toEqual([[misc.id, ["b.md"]]]);
+  for (const [entry, folder] of [[a, odd], [b, misc]]) {
+    expect(w.ctx.store.get(entry.id)).toMatchObject({ status: "deleted", inbox: false });
+    expect(showItem(w.ctx, entry.id).events.filter((e) => e.type === "deleted").map((e) => e.detail.into)).toEqual([folder.id]);
+    expect(showItem(w.ctx, folder.id).events.filter((e) => e.detail.folded).map((e) => e.detail.folded)).toEqual([entry.id]);
+  }
+});
+
+it("an old version does not answer for the folder, as it did not before", () => {
+  const old = addItem(w.ctx, w.put("alpha/artifacts/odd/old.md"), { kind: "spec", title: "Alpha spec, first" });
+  const next = addItem(w.ctx, w.put("alpha/artifacts/odd/new.md"), { kind: "spec", title: "Alpha spec" });
+  supersede(w.ctx, next.id, old.id);
+  go("alpha/artifacts/odd", "alpha/artifacts/reports/odd");
+  expect(found(["Alpha spec"])).toEqual([[live()[0].id, ["new.md"]]]);
+  expect(found(["Alpha spec, first"])).toEqual([]);
 });
 
 it("the filters take the folder's own kind and feature, or those of the file", () => {
@@ -120,8 +146,8 @@ it("the search box of the page finds the folder by them too", () => {
     cut("const ITEMS=", "/* A filter on a project") + cut("const projectsOf=", "/* The features of the chosen") + cut("const src=", "const total=")
     + cut("const WHEN=", "const VIEWS=") + cut("function compute(", "function rail(") + ";JSON.stringify(compute().rows.map(i=>[i.id,i.in]))",
     { D: data, days: () => 0, st: { q, when: "any", sort: "updated", projects: new Set(), kinds: new Set(), features: new Set(), off: new Set(), status: new Set(["current"]) } }));
-  for (const q of ["alpha spec", "t77", "billing", "odd spec"]) expect(search(q), q).toEqual([[id, ["a.md"]]]);
-  expect(search("alpha spec other")).toEqual([]);
+  for (const q of ["alpha spec", "t77", "#12", "odd/a.md", "billing", "odd spec"]) expect(search(q), q).toEqual([[id, ["a.md"]]]);
+  for (const q of ["alpha spec other", "# other"]) expect(search(q), q).toEqual([]);
 });
 
 it("the panel opens what the search names, also a file that is no document by its name, and a folder that was one", async () => {

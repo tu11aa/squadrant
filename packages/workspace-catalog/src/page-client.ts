@@ -515,7 +515,7 @@ function openItem(id){
  const doc=n=>'<li'+(hit.has(n)?' class="hit"':"")+'>'+(at(n)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(at(n))+'">'+esc(n)+'</a>':esc(n))+'</li>';
  const inside=!names.length?"":'<h3>Documents inside</h3><ul class="inside">'+names.slice(0,FEW).map(doc).join("")+'</ul>'+
   (names.length>FEW?'<ul class="inside" id="irest" hidden>'+names.slice(FEW).map(doc).join("")+'</ul><button class="link" id="iall" aria-expanded="false">Show all '+names.length+'</button>':"")+
-  (i.innerTotal>names.length?'<p class="lbl">The first '+names.length+' of '+i.innerTotal+' are listed.</p>':"");
+  (i.innerTotal>i.inner.length?'<p class="lbl">The first '+i.inner.length+' of '+i.innerTotal+' are listed.</p>':"");
  const proj=edit&&[...D.projects,...i.also].some(p=>p!==i.project)?'<button class="kindbtn" id="pb" aria-expanded="false" aria-controls="km" aria-label="Projects: '+esc(projectsOf(i).join(", "))+'. Change them">'+projBadges(i)+'<span class="chev"></span></button>':projBadges(i);
  d.style.setProperty("--c",color(i.g));d.dataset.id=i.id;
  d.innerHTML=drawerEdge(460)+'<div class="dtop"><h2'+(edit?' class="inplace" id="et" contenteditable="plaintext-only" role="textbox" aria-label="Title"':"")+'>'+esc(i.title)+'</h2><button class="iconbtn" id="dx" aria-label="Close" title="Close (Esc)">'+ico("close",18)+'</button></div>'+

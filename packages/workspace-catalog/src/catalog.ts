@@ -159,14 +159,21 @@ export function innerDocuments(ctx: Pick<Ctx, "store">, i: Item): Inner {
   try { return innerOf(listFiles(i.location)); } catch { /* harmless: the folder is gone since the last scan */ return { files: [], total: 0 }; }
 }
 
-/** The entries each folder took over (scan.ts, foldIntoFolders), as they would be today, with the path of their file in the folder. */
+/**
+ * The entries each folder took over (scan.ts, foldIntoFolders), as they would be today, with the path of their file in the folder.
+ * Not those that were an old version or expired by then: a search left them out before, too.
+ */
 export function foldedFiles(ctx: Pick<Ctx, "store">): Map<string, { file: string; item: Item }[]> {
   const folds = new Map<string, CatalogEvent>(), moves = new Map<string, CatalogEvent[]>(), out = new Map<string, { file: string; item: Item }[]>();
+  const past = new Set<string>();
   for (const e of ctx.store.events()) {
-    if (e.type === "deleted" && typeof e.detail.into === "string") folds.set(e.item, e);
+    if (e.type === "superseded" || e.type === "expired") past.add(e.item);
+    else if (e.detail.restored) past.delete(e.item);
+    else if (e.type === "deleted" && typeof e.detail.into === "string") folds.set(e.item, e);
     else if (e.type === "moved" && typeof e.detail.from === "string") moves.set(e.item, [...(moves.get(e.item) ?? []), e]);
   }
   for (const [id, first] of folds) {
+    if (past.has(id)) continue;
     const item = ctx.store.get(id)!;
     let folder = item, location = item.location;
     // The folder may have moved since, and a larger one may have taken it over in turn.

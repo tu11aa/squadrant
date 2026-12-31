@@ -74,7 +74,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
       return {
         ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(ctx!.roots, items[n]), inner: inner.files, innerTotal: inner.total,
         // What the search box also reads for a folder: the entries its files had before it was one document.
-        folded: (folded.get(i.id) ?? []).map((f) => ({ file: f.file, text: [f.item.title, f.item.kind, ...featuresOf(kinds, f.item), ...Object.values(f.item.meta)].join("\n") })),
+        folded: (folded.get(i.id) ?? []).map((f) => ({ file: f.file, text: [f.item.title, f.item.location, f.item.kind, f.item.meta.pr?.replace(/^#?/, "#") ?? "", ...featuresOf(kinds, f.item), ...Object.values(f.item.meta)].join("\n") })),
         g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
         del: ctx && isDeletable(ctx, items[n]) ? deleteReason(items[n], kinds, now) : null,
         ends: expiresAt(items[n], kinds)?.toISOString() ?? null,
