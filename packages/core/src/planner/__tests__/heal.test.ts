@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createFaults, createHeals } from "@squadrant/patrol";
+import { createFaults, createHeals, standOf } from "@squadrant/patrol";
 import type { FaultEntry } from "@squadrant/shared";
 import { taskPaneKey } from "../runtime.js";
 import { setup } from "./run-world.js";
@@ -467,6 +467,25 @@ describe("the limits", () => {
     expect(x.cards()[0].title).toMatch(/daemon$/);
     expect(JSON.parse(readFileSync(join(x.state, "patrol", "healing.json"), "utf-8"))).toMatchObject({ atWork: 1, today: 1, why: "another healer is at work" });
   });
+  it("a card the operator put back in the backlog waits for them, and is not read as being fixed (t106)", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.cause(id, { is: "not-found", title: "not reproduced in 40 tries", text: "Seen and tried: …" });
+    await x.until(() => x.heals.get(f)!.waits?.kind === "no-cause");
+    const stand = () => standOf(x.faults.get(f)!, x.heals.get(f));
+    await x.act({ type: "task.move", id, to: "backlog" });
+    await x.tick(61_000);
+    expect(x.card(id).stage).toBe("backlog");
+    expect(stand()).toBe("waits");
+    expect(x.heals.get(f)!.waits!.text).toBe("its card is in the backlog and nobody works on it: start it again, or drop it");
+    const report = readFileSync(join(x.dir, "patrol", "2026-12-23.md"), "utf-8");
+    expect(report).toContain("## Waiting for you");
+    expect(report).not.toContain("## At work");
+    // Started again, it is being fixed again.
+    await x.act({ type: "task.start", id }); await x.tick();
+    expect(stand()).toBe("fixing");
+  });
+
   it("a card the operator put aside in the backlog holds no place", async () => {
     const x = world();
     const id = await x.started(x.fault());
