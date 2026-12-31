@@ -48,7 +48,7 @@ describe("reading", () => {
     for (const k of ["messages", "text", "told", "ownPrompts", "lastReview"]) expect(data.board.tasks[0]).not.toHaveProperty(k);
   });
   it("gives what the last review left open, cut, with the way to the whole file (t86)", async () => {
-    const x = setup();
+    const x = setup({ tasks: [{ ...TASK }] });
     const dir = join(x.docsRoot, "alpha/tasks/t1"); mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "review-2.md"), "# Review 2\n\nall of it");
     const f = { level: "bug", where: "a.ts:1", round: 1, at: 1, tries: 1 };

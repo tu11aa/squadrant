@@ -659,7 +659,7 @@ describe("a compact that squadrant wants itself (t86)", () => {
     expect(notices).toEqual([]); expect(h.send).not.toHaveBeenCalled();
   });
   it("says why it did not happen, and releases the hold; it never types", async () => {
-    for (const [x, why] of [[setup({ status: "rejected", reason: "busy" }), "busy"], [setup(undefined, false), "no module answered in its session"], [setup(undefined, true, { operatorHold: true } as Partial<TaskRecord>), "the operator works in its tab"]] as const) {
+    for (const [x, why] of [[setup({ status: "rejected", reason: "busy" }), "busy"], [setup(undefined, false), "no module answered in its session"], [setup(undefined, true, { operatorHold: { since: 1 } }), "the operator works in its tab"]] as const) {
       expect(await x.h.c.compactNow("demo", "t1", "k")).toBe(why);
       expect(x.h.c.holdsCrew("demo", "crew-1")).toBe(false);
       expect(x.notices).toEqual([]); expect(x.h.send).not.toHaveBeenCalled();
