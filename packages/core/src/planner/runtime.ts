@@ -601,7 +601,7 @@ export function createPlanner(deps: PlannerDeps) {
         if (host.place) await placeThenRole(project, id); else intoRole(project, id);
         return;
       }
-      const why = await fillsBelow(t);
+      const why = t.stack && await fillsBelow(t);
       if (why && !t.holder) { internal.startsLater(project, id, `${why}. It can start after that`); return; }
       if (!(t.holder && isUp(t))) await open(host, t);
       internal.stepOk(project, id, "start");
@@ -640,7 +640,7 @@ export function createPlanner(deps: PlannerDeps) {
         forget(exclusive(project, id, () => placeThenRole(project, id).catch((e: Error) => internal.stepFailed(project, id, "start", e.message))), `the folder of ${project}/${id}`);
         return;
       case "bind": { const t = store.get(project, id); if (t?.holder) deps.bind(taskPaneKey(project, id), project, t.holder); return; }
-      case "resume": forget(exclusive(project, id, () => session(project, id, "reopen", async () => { await fillsBelow(store.get(project, id)!); await reopen(project, id); })), `reopening ${project}/${id}`); return;
+      case "resume": forget(exclusive(project, id, () => session(project, id, "reopen", async () => { const t = store.get(project, id)!; if (t.stack) await fillsBelow(t); await reopen(project, id); })), `reopening ${project}/${id}`); return;
       case "close":
         forget(exclusive(project, id, () => session(project, id, "close", async () => {
           if (!host) throw new Error("the daemon has no way to close sessions");
