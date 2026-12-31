@@ -203,9 +203,7 @@ describe("what the live check of the whole goal found (t67)", () => {
   it("is read again when it is made again: the verdict on the one before is gone", async () => {
     const x = await checking(); await x.look({ liveResult: "partly" }); await x.until(() => x.asked().length > 0, "the goal check"); await x.ended();
     await x.act({ type: "goal.check", id: "g1", verdict: "partly", text: "the menu" }, { role: "commander", via: "mcp" });
-    await x.act({ type: "task.reopen", id: "t2" }); await x.act({ type: "task.start", id: "t2" }); await x.until(() => x.s.live.length === 2, "its second start");
-    x.w.planner.holder("alpha", "t2", { role: "captain", name: "t2", side: "t2", agent: "claude", sessionId: "s2", cwd: x.root });
-    await x.tick(); expect(x.asked()).toHaveLength(1);
+    await x.act({ type: "task.reopen", id: "t2" }); await x.act({ type: "task.start", id: "t2" }); await x.tick(); await x.tick(); expect(x.asked()).toHaveLength(1);
     await x.look({ liveResult: "holds" }, "all of it");
     expect(x.goal().run!.check).toBeUndefined();
     expect(x.events().at(-1)).toMatchObject({ kind: "goal.live-check", goal: "g1", text: expect.stringContaining("the goal check is asked again") });
