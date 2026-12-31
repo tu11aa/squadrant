@@ -8,7 +8,7 @@ import { createCrewCompact } from "../crew-compact.js";
 import { reduce } from "../../state-machine.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../../delivery/defer-delivery.js";
 import type { DaemonSurfaceDriver } from "../../interfaces.js";
-import { REGISTRY_CLOSED, type PluginOffer, type PluginResult, type PluginRoute } from "../../plugin-control/types.js";
+import { REGISTRY_CLOSED, type ModuleState, type PluginOffer, type PluginResult, type PluginRoute } from "../../plugin-control/types.js";
 
 const SURFACE = { workspaceId: "w", surfaceId: "s", title: "🔧 demo:crew-1" };
 const BUSY = "✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)\n╭──╮\n│ > │\n╰──╯";
@@ -460,6 +460,43 @@ describe("crew compact via the plugin module", () => {
     await flush();
     expect(h.c.holdsCrew("demo", "crew-1")).toBe(false);
     expect(h.task).toMatchObject({ state: "blocked", question: "Which one?" });
+  });
+
+  it.each<[string, ModuleState | undefined]>([
+    ["a turn is running", { input: "empty", session: { status: "busy" } }],
+    ["a prompt is open", { input: "empty", session: { status: "waiting" } }],
+    ["a dialog is open", { input: "dialog", session: { status: "idle" } }],
+    ["the session state is unknown", { input: "empty" }],
+    ["no module answers", undefined],
+  ])("a blocked crew is left alone while %s, and its answer is not held", async (_why, state) => {
+    const notices: string[] = [];
+    const r = route(picked().offer);
+    r.plugin.moduleState = () => state;
+    const h = harness({ task: { state: "blocked" }, plugin: r.plugin, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    for (let i = 0; i < 4; i++) await h.c.tick();
+    expect(r.offer).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(false);
+    h.advance(11 * 60_000);
+    await h.c.tick();
+    expect(notices).toEqual([expect.stringContaining("(last: state-blocked)")]);
+  });
+
+  it("types nothing into a blocked crew whose module does not take the compact, and offers it again", async () => {
+    const p = picked();
+    let first = true;
+    const r = route(async () => { if (first) { first = false; return { picked: false, why: "not-picked" } as PluginOffer; } return p.offer; });
+    r.plugin.moduleState = () => ({ input: "empty", session: { status: "idle" } });
+    const h = harness({ task: { state: "blocked" }, plugin: r.plugin });
+    await h.c.request("demo", "crew-1");
+    for (let i = 0; i < 3; i++) await h.c.tick();
+    expect(r.offer).toHaveBeenCalledTimes(1);
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(false);
+    await h.c.tick();
+    expect(r.offer).toHaveBeenCalledTimes(2);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.c.pendingCount()).toBe(0);
   });
 
   it("long keep goes to the module verbatim", async () => {

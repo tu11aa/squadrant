@@ -28,7 +28,7 @@ const IDLE_POLLS = 2;
 /** Agents whose pane takes a typed `/compact`. codex crews render an app-server thread (typed text
  *  becomes a turn, not a slash command); gemini crews are one-shot headless (#81). */
 const COMPACTABLE = new Set(["claude", "opencode"]);
-/** Task states in which the crew is mid-turn or waiting on something — never type over them. */
+/** Task states in which the crew is mid-turn or waiting on something — never type over them. A `blocked` crew at its prompt still compacts through its module (`blockedAtPrompt`). */
 const BUSY_STATES = new Set(["submitted", "working", "blocked", "stalled"]);
 
 /** `viaPlugin`: the in-session module owns the compact (it cannot be cancelled). `lapsed`: the hold ran out before the result. `quiet`: squadrant asked for it itself, and the card has it: no notice. */
@@ -237,6 +237,13 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     log(`crew-compact ${p.project}:${p.name}: still waiting (${p.lastReason})`);
   }
 
+  /** A blocked crew may have asked and ended its turn, or have a dialog open: the record is the same, only the session knows. */
+  function blockedAtPrompt(task: TaskRecord): boolean {
+    if (task.state !== "blocked" || task.provider !== "claude") return false;
+    const module = deps.plugin?.moduleState?.({ role: "crew", taskId: task.id });
+    return module?.session?.status === "idle" && module.input !== "dialog";
+  }
+
   async function tryOne(taskId: string, p: Pending & { project: string; name: string }): Promise<void> {
     const label = `${p.project}:${p.name}`;
     if (now() > p.deadline) {
@@ -258,10 +265,11 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     // A terminal task can carry a stale pendingTool (the signal tool that ended it never got its
     // PostToolUse), so an open tool only counts while the task is live; the pane decides after that.
     const live = !TERMINAL_STATES.has(task.state);
-    if (BUSY_STATES.has(task.state) || (live && (task.pendingTool || task.pendingMonitor))) {
+    const busy = BUSY_STATES.has(task.state) && !blockedAtPrompt(task);
+    if (busy || (live && (task.pendingTool || task.pendingMonitor))) {
       p.idlePolls = 0;
       p.moduleIdlePolls = 0;
-      p.lastReason = BUSY_STATES.has(task.state) ? `state-${task.state}` : "tool-open";
+      p.lastReason = busy ? `state-${task.state}` : "tool-open";
       noteWaiting(p);
       return;
     }
@@ -305,6 +313,8 @@ export function createCrewCompact(deps: CrewCompactDeps) {
         });
         return;
       }
+      // Never typed into a blocked crew: a dialog may have opened since. Ask the module again.
+      if (task.state === "blocked") { p.moduleIdlePolls = 0; p.lastReason = "state-blocked"; noteWaiting(p); return; }
       if (offer) log(`crew-compact ${label}: plugin ${offer.why} — typed path`);
     }
     const surface = await resolveSurface(p.project, p.name);
