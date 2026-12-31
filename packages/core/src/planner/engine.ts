@@ -1164,8 +1164,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         `Solve these in your worktree, in every place they name, then report finished again: the work is checked again and the steps run from the start. The next review checks each of them. One that is wrong or should stay: change nothing for it and write the reason on the card (task.edit); the next review reads it. A blocker passes that way only when the operator said something on this card. If you cannot solve it, ask (report.ask) or give up (report.gave-up) with the reason.${goesOn}`,
         `This was review ${r.rounds.loop} of at most ${MAX_ROUNDS}. You get ${FINDING_TRIES} tries for each finding; after that a bug becomes a card of its own, and a blocker waits for the operator.`,
       ].join("\n\n"));
-      if (!t.more && !(t.op && !t.op.failed) && deps.rolls?.(t)) compactFirst(t, "findings");
       save(t, "workflow.sent-back", `${roundSays(r)}. ${holderSays(t)} was told`, DAEMON, undefined, o.happened);
+      if (!t.more && !(t.op && !t.op.failed) && deps.rolls?.(t)) { compactFirst(t, "findings"); store.put(t); }
       return;
     }
     message(t, "redo", "daemon", [
