@@ -205,6 +205,8 @@ export function writePerCrewSettingsLocal(o: {
   globalHooks?: boolean;
   /** Its Read hook sends the alive signal (globalReadHookSignals). */
   globalReadSignals?: boolean;
+  /** Shell that leaves when the module in the session reports its tools (moduleGuard). */
+  moduleGuard?: string;
 }): string {
   const dir = join(o.projectCwd, ".claude");
   mkdirSync(dir, { recursive: true });
@@ -220,7 +222,7 @@ export function writePerCrewSettingsLocal(o: {
     reportDamaged("hooks", file, e);
     // File doesn't exist or isn't valid JSON — start fresh
   }
-  const withHooks = mergeClaudeHooks(existing, o.hookCmd ?? "squadrant crew _hook", { globalHooks: o.globalHooks, globalReadSignals: o.globalReadSignals });
+  const withHooks = mergeClaudeHooks(existing, o.hookCmd ?? "squadrant crew _hook", { globalHooks: o.globalHooks, globalReadSignals: o.globalReadSignals, moduleGuard: o.moduleGuard });
   const merged = mergeCrewPermissions(withHooks);
   writeFileSync(file, JSON.stringify(merged, null, 2));
   return file;

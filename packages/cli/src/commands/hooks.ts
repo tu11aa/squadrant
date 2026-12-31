@@ -309,8 +309,12 @@ export function noteSideSessionPrompt(sub: string, payload: unknown, env: NodeJS
 /** The event an answer of the planner hook belongs to; every other one of its texts comes at a session start. */
 const PLANNER_HOOK_EVENT: Record<string, string | undefined> = { "prompt-submit": "UserPromptSubmit", "dialog-answered": "PostToolUse" };
 
+/** Settings entries of their own, for the tools whose signals squadrant's module gives when it is there; the work is the same (t104). */
+const SAME_AS: Record<string, string | undefined> = { "tool-start": "pre-tool-use", "tool-failed": "post-tool-failure" };
+
 /** `hooks claude <sub>`: what the CLI command and dist/hook.js both run. Always exits 0. */
-export async function runClaudeHook(sub: string, opts: { project?: string } = {}): Promise<void> {
+export async function runClaudeHook(name: string, opts: { project?: string } = {}): Promise<void> {
+  const sub = SAME_AS[name] ?? name;
   // Read stdin FIRST — it's needed by both the captain path below and
   // the crew path further down, and a stream can only be drained once.
   let stdin = "";

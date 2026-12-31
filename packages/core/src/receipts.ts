@@ -322,7 +322,7 @@ export type CaptainHook = "session-start" | "prompt-submit" | "pre-tool-use" | "
  * #1218: an AskUserQuestion call (PreToolUse) or a permission dialog that stays up (PermissionRequest) opens the
  * open-prompt mark; the main session's next tool call closes it (a subagent's tool call leaves it as is).
  */
-export async function recordCaptainHook(o: { stateRoot: string; project: string; sub: CaptainHook; payload: unknown; now?: number }): Promise<void> {
+export async function recordCaptainHook(o: { stateRoot: string; project: string; sub: CaptainHook; payload: unknown; now?: number; calledAt?: number }): Promise<void> {
   const p = o.payload as { session_id?: unknown; prompt?: unknown; transcript_path?: unknown; notification_type?: unknown; source?: unknown; tool_name?: unknown; agent_id?: unknown } | null;
   const sid = typeof p?.session_id === "string" && p.session_id ? p.session_id : null;
   if (!sid) return;
@@ -347,7 +347,12 @@ export async function recordCaptainHook(o: { stateRoot: string; project: string;
       for (const seq of extractFramedSeqs(p?.prompt)) await ackReceipt({ stateRoot, project, seq, gen: sid, now });
       return;
     case "pre-tool-use":
-      await setCaptainBusy(stateRoot, project, true, now, sid, !isSubagent ? p?.tool_name === "AskUserQuestion" : undefined);
+      {
+        // t104: the module's word of a call may come after the dialog that this very call opened. It does not close it.
+        const opened = o.calledAt === undefined ? undefined : (await readGeneration(stateRoot, project))?.promptAt;
+        const own = opened !== undefined && opened >= o.calledAt!;
+        await setCaptainBusy(stateRoot, project, true, now, sid, isSubagent || own ? undefined : p?.tool_name === "AskUserQuestion");
+      }
       return;
     case "permission-request":
       await setCaptainBusy(stateRoot, project, true, now, sid, true);

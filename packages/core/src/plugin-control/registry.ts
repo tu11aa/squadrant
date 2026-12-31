@@ -20,8 +20,11 @@ import {
   type PluginResult,
   type PluginRoute,
   type PluginTarget,
+  type PluginToolReply,
+  type PluginToolSignal,
   type PluginVerb,
 } from "./types.js";
+import type { ToolSignals } from "./tools.js";
 
 export class UnknownSession extends Error {
   constructor() {
@@ -38,6 +41,7 @@ export class BadRequest extends Error {
 }
 
 export interface PluginRegistryDeps {
+  tools?: Pick<ToolSignals, "hello" | "signal">;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
@@ -64,6 +68,9 @@ export type PluginRegistry = PluginRoute & {
   ack(session: string, id: string): { ok: true } | { withdrawn: true };
   result(session: string, id: string, r: PluginResult): void;
   event(session: string, body: PluginEvent): Promise<PluginEventReply>;
+  tool(session: string, body: PluginToolSignal): Promise<PluginToolReply>;
+  /** Does the module of this session still poll? */
+  isLive(session: string): boolean;
   close(): void;
 };
 
@@ -163,6 +170,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
         }
       }
       sessions.set(session, { hello: h, queue: [] });
+      deps.tools?.hello(session, h);
       if (h.role === "captain" && h.project && deps.threads) {
         // A thread-dir error must not fail the hello: that would turn off all plugin control for the captain.
         try {
@@ -289,6 +297,16 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       if (n.s.input !== undefined) out.input = n.s.input;
       if (n.s.status !== undefined) out.session = n.s.status;
       return out;
+    },
+
+    async tool(handle, body) {
+      const s = getSession(handle);
+      return deps.tools ? deps.tools.signal(handle, s.hello, body) : { ok: false, reason: "no tool signals here" };
+    },
+
+    isLive: (handle) => {
+      const s = sessions.get(handle);
+      return s !== undefined && live(s);
     },
 
     async event(handle, body) {

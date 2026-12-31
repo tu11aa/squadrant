@@ -39,7 +39,7 @@ describe("hooks through dist/hook.js", () => {
     for (const cliCmd of [HOOK, CLI, HOOK]) {
       install(cliCmd);
       expect(commands()).toHaveLength(count);
-      expect(commands().every((c) => c.startsWith(`${cliCmd} hooks claude `) || c.startsWith(`${cliCmd} gate claude `))).toBe(true);
+      expect(commands().every((c) => c.replace(": some tools; ", "").replace(/^\[ -z .*? && exit 0; /, "").startsWith(cliCmd) && / (hooks|gate) claude \S+$/.test(c))).toBe(true);
       expect(globalClaudeHooksInstalled(file)).toBe(true);
     }
     expect(globalReadHookSignals(file)).toBe(true);

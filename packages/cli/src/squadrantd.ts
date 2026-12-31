@@ -33,7 +33,7 @@ import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, Ru
 import {
   loadConfig, reportFault, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
   stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, linkEntrySkills, runtimeDir, slotTabTitles, workspaceTitles,
-  reportDamaged,
+  reportDamaged, toolMarksDir,
 } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";
@@ -333,6 +333,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       // #872: absolute node + CLI paths — Claude runs hooks via /bin/sh with its
       // own PATH, which often lacks a version-managed Node's global bin.
       cliCmd: hookCliCmd(dirname(CLI_BIN)),
+      toolMarks: toolMarksDir(),
       claudeEnv: loadConfigOrLastGood().defaults.claudeEnv,
       // #P6 (§15#5): only an explicit gate mode "on" lets squadrant remove a
       // foreign auto-gate PermissionRequest handler; auto/absent leaves it alone.
