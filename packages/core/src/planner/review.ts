@@ -92,7 +92,7 @@ const beforeLines = (b: ReviewBefore): string[] => [
   b.whole ? "2. Is there a real defect in the work that was not found yet?" : "2. Is there a real defect in what changed since? It can hold lines that came in by merging the base; those are not this work's.",
   "The same defect in another old place, which the earlier finding did not name, is a line of its own: \"case of\" with the id of that finding. It does not keep the earlier one open.",
   ...(b.whole ? [] : ["Other code that was reviewed already gets no new finding, unless the new change breaks it."]),
-  ...(b.settled.length ? ["What is listed as settled is not named again."] : []),
+  ...(b.settled.length ? ["What is listed as settled is not named again for the places it names; another old place of it is a \"case of\" it too. One that says fixed and is broken again by the new change is a new finding, without \"case of\"."] : []),
   ...(b.cardChanged && !b.whole ? ["The text of the card changed since that review. Check the new text against the whole work, also the part that was reviewed."] : []),
 ];
 const partLines = (p: { n: number; of: number }): string[] => [

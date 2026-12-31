@@ -108,8 +108,7 @@ describe("a review remembers the one before (t65)", () => {
     const r = await x.run({ card: card(x, last, { fault: { id: "f-1", attempt: 1 }, rounds: { n: 1, loop: 1, findings: [...open().rounds.findings, ...open({ id: "F2", state: "noted", level: "minor", what: "a name" }).rounds.findings, ...open({ id: "F3", state: "fixed", what: "gone" }).rounds.findings] } }) });
     expect(kept(r.out)).toMatchObject({ safe: true, earlier: [{ id: "F1", state: "fixed" }] });
     const two = asks(x)[1];
-    for (const s of ["+export const rows", "F1 [bug]", "F2 (noted)"]) expect(two).toContain(s);
-    expect(two).not.toContain("gone");
+    for (const s of ["+export const rows", "F1 [bug]", "F2 (noted)", "F3 (fixed) rows.js:1: gone", "broken again by the new change is a new finding"]) expect(two).toContain(s);
   });
   it("asks nobody when the last review passed and nothing of this work changed", async () => {
     const x = setup(asked("NOTES:\n- n\nVERDICT: PASS"));

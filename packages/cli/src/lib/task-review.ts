@@ -63,8 +63,8 @@ function diffOf(cwd: string, base: string, sha: string, t: PlannerCard, card: st
   const rounds = roundsOf(t);
   const before = {
     sha: last.sha, notes: last.notes, cardChanged: last.card !== card, open: openOf(rounds),
-    // One that was fixed can be broken again.
-    settled: rounds.findings.filter((f) => f.state !== "open" && f.state !== "fixed"),
+    // The fixed ones too: another old place of one is named as a case of it.
+    settled: rounds.findings.filter((f) => f.state !== "open"),
   };
   if (whole) return { diff: diff(`${ref}...${sha}`), before: { ...before, gone: [], whole } };
   const own = new Set(names(`${ref}...${sha}`));
