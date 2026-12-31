@@ -1,6 +1,6 @@
 // What a patrol finds hanging on the cards, and what a script does about it first. Pure: the Patrol run and the daemon
 // both ask it, so that a finding is checked against the record again before anything is done.
-import { hasEnded, inSetup, planInReview, sessionStep, type PlannerBoard, type PlannerCard, type PlannerMode, type PlannerPatrolCause } from "@squadrant/shared";
+import { crewSettles, hasEnded, inSetup, planInReview, sessionStep, type PlannerBoard, type PlannerCard, type PlannerMode, type PlannerPatrolCause } from "@squadrant/shared";
 
 /** How long a dialog waits before the commander is asked to look. */
 const DIALOG_MS = 10 * 60_000;
@@ -128,13 +128,17 @@ function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFac
   }
   if (t.light !== "idle" || t.messages.some((m) => m.state === "pending")) return undefined;
   const left = leftOpen(t, board, awakeSince, now);
-  if (!left && waitsForCrews(t, board)) return undefined;
+  if (!left && waitsForCrews(t, board, now)) return undefined;
   // A session the operator opened and only gave a card: idle means they have not typed.
   if (t.holder.role === "session" || onStep) return undefined; // an idle session with a step is watched by the daemon itself
+  // Somebody stopped its turn (Esc, a denied permission). While the operator decides it is not told to go on: planner/runtime.ts tells of it (t49).
+  const cut = t.began !== undefined;
+  if (cut && !left && mode !== "automatic") return undefined;
   if (f.merged || t.pr?.state === "merged") return seen("merged-unreported", `${t.pr?.url ?? "its pull request"} is merged and nothing was reported`, t.pr?.at ?? last);
-  if (t.nudge?.silentAt) return seen("silent", "ended its turn without a report, also after it was asked", t.nudge.silentAt);
+  const asked = t.nudge && !t.nudge.cut ? t.nudge : undefined;
+  if (asked?.silentAt) return seen("silent", "ended its turn without a report, also after it was asked", asked.silentAt);
   const since = Math.max(last, t.turn?.at ?? 0, ...t.messages.map((m) => m.settledAt ?? 0));
-  if (now - since < IDLE_MS || (t.nudge && now - t.nudge.at < ASKED_MS)) return undefined;
+  if (now - since < IDLE_MS || (asked && now - asked.at < ASKED_MS)) return undefined;
   return seen("no-report", left ? `its turn ended, and a question of its crew ${left.id} is open for over 30 minutes` : "its turn ended with nothing reported and nothing pending", since);
 }
 
@@ -142,6 +146,6 @@ function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFac
 const leftOpen = (t: PlannerCard, b: PlannerBoard, awakeSince: number, now: number) => b.tasks.find((c) => c.project === t.project && c.parent === t.id && !hasEnded(c)
   && c.question?.for === "captain" && now - Math.max(c.question.askedAt, awakeSince) >= ANSWER_MS);
 
-/** A child that still works, is being started, or has a question out to the operator. */
-const waitsForCrews = (t: PlannerCard, b: PlannerBoard) => b.tasks.some((c) => c.project === t.project && c.parent === t.id && !hasEnded(c)
-  && (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator" || AT_WORK.has(c.light)));
+/** A child that still works, is being started, has a question out to the operator, or is asked for its own report first. */
+const waitsForCrews = (t: PlannerCard, b: PlannerBoard, now: number) => b.tasks.some((c) => c.project === t.project && c.parent === t.id && !hasEnded(c)
+  && (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator" || AT_WORK.has(c.light) || (c.light === "idle" && crewSettles(c, c.lastActivityAt, now))));

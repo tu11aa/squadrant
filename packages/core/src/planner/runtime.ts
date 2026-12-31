@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import {
-  isLinkedWorktree, plannerScope, reportFault, TERMINAL_STATES,
+  crewSettles, isLinkedWorktree, plannerScope, reportFault, SILENT_CREW_MS, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
   type ContextBudget, type PlannerOp, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes, patrolHealers, patrolHealsPerDay } from "@squadrant/shared";
@@ -746,27 +746,38 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   /** A child that still works (also "stalled": minutes in one command), is being started, or has a question out to the operator: its captain waits for it. */
-  const childAtWork = (t: PlannerTask) => store.list(t.project).some((c) => c.parent === t.id && !hasEnded(c)
-    && (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator" || ["starting", "working", "needs", "stalled"].includes(sessionLight(c))));
+  const childAtWork = (t: PlannerTask, now: number) => store.list(t.project).some((c) => {
+    if (c.parent !== t.id || hasEnded(c)) return false;
+    if (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator") return true;
+    const light = sessionLight(c);
+    return ["starting", "working", "needs", "stalled"].includes(light) || (light === "idle" && crewSettles(c, factsOf(c).activity?.at, now));
+  });
+  /** Does Patrol ask its session, whoever cut its turn off? On Automatic, and for a healer. */
+  const patrolAsks = (t: PlannerTask) => store.meta(t.project).mode?.is === "automatic" || !!(parentOf(t) ?? t).fault;
 
-  /** A captain whose turn is over while its record says it is at work, with nothing that explains it (planner phase 1). */
+  /** A captain or a crew whose turn is over while its record says it is at work, with nothing that explains it (planner phase 1, t49). */
   function watchSilent(t: PlannerTask, now: number): void {
     const { project, id, turn, nudge } = t;
-    // A crew has its own signals; only one whose report was taken back is asked, and followed after that (#1318).
-    const crew = t.holder?.role !== "captain" && !!t.more && !!nudge;
-    if ((t.holder?.role !== "captain" && !crew) || (t.stage !== "planning" && t.stage !== "progress")) return;
-    if (turn?.waits || childAtWork(t)) { if (nudge?.silentAt) internal.silent(project, id, false); return; }
+    if (!t.holder || t.holder.role === "session" || (t.stage !== "planning" && t.stage !== "progress")) return;
+    if (turn?.waits || childAtWork(t, now)) { if (nudge?.silentAt) internal.notSilent(project, id); return; }
     // A healer without a cause to fix reported all there is: its card waits for the operator.
     if (t.fault && t.parked) return;
     if (t.trim?.asked || t.question || t.finished || t.gaveUp || (t.stage === "planning" && t.plan && !t.plan.acceptedAt)) return;
     if (t.setup || t.stopping || t.closing || t.messages.some((m) => m.state === "pending")) return;
     const a = factsOf(t).activity;
-    if (a?.activity !== "idle" || a.backgroundWork) return;
+    // Codex and OpenCode crews have no session status of their own; their record says it.
+    if (nudge?.silentAt || (a ? a.activity !== "idle" || a.backgroundWork : sessionLight(t) !== "idle")) return;
+    // Idle in a turn that never ended: a person stopped it. It is not asked to go on; somebody hears of it.
+    if (t.began !== undefined) {
+      const since = Math.max(a?.at ?? now, ...t.messages.map((m) => m.settledAt ?? 0));
+      if (a && a.at > t.began && now - since >= SILENT_CREW_MS && !patrolAsks(t)) internal.silent(project, id, true);
+      return;
+    }
+    if (t.turnTold) return; // its captain has its last words
     if (!nudge) { if (turn && now - turn.at >= SILENT_AFTER_MS) internal.askForReport(project, id); return; }
-    if (nudge.silentAt) return;
     const asked = t.messages.filter((m) => m.kind === "nudge").at(-1);
-    const over = crew ? asked?.settledAt && a.at > asked.settledAt ? a.at : undefined : turn && turn.at > nudge.at ? turn.at : undefined;
-    if (asked?.state === "not-delivered" || (over && now - over >= SETTLED_MS)) internal.silent(project, id, true);
+    const over = turn && turn.at > nudge.at ? turn.at : undefined;
+    if (asked?.state === "not-delivered" || (over && now - over >= SETTLED_MS)) internal.silent(project, id);
   }
 
   /** Cards whose work is being compared with what was checked. */
@@ -776,7 +787,7 @@ export function createPlanner(deps: PlannerDeps) {
     const { project, id, more, turn } = t;
     const k = key(project, id);
     if (!more || !moreWork(t) || t.question || t.setup || (t.op && !t.op.failed) || comparing.has(k)) return;
-    if (t.messages.some((m) => m.state === "pending") || childAtWork(t)) return;
+    if (t.messages.some((m) => m.state === "pending") || childAtWork(t, now)) return;
     const { activity: a, crew } = factsOf(t);
     if (isUp(t)) {
       if (turn?.waits || a?.backgroundWork || (a ? a.activity !== "idle" : sessionLight(t) !== "idle")) return;
@@ -1399,7 +1410,7 @@ export function createPlanner(deps: PlannerDeps) {
     const t = heldBy(project, o);
     if (!t) return;
     if (t.setup) internal.stepOk(project, t.id, "pickup");
-    internal.turnStarted(project, t.id);
+    internal.turnStarted(project, t.id, o.at ?? deps.now());
     if (o.text.trim() && !isRelayedPrompt(o.text) && !t.ownPrompts?.includes(o.text.trim())) typed(t, o.text, o.at);
   }
   function typed(t: PlannerTask, text: string, at?: number): void {
@@ -1669,7 +1680,7 @@ export function createPlanner(deps: PlannerDeps) {
     turnFailed(paneKey: string, error: string): void {
       const m = /^task:(.+)\/([^/]+)$/.exec(paneKey);
       const t = m && enabled(m[1]) ? store.get(m[1], m[2]) : undefined;
-      if (t) auto.turnFailed(t, error);
+      if (t) { internal.turnFailed(t.project, t.id); auto.turnFailed(t, error); }
     },
     resumeWait,
     /**
@@ -1689,6 +1700,7 @@ export function createPlanner(deps: PlannerDeps) {
       // t86: it ended its turn because squadrant asked for that, and is told to go on in a moment.
       if (!reported && t.trim?.asked) return true;
       if (parent) {
+        if (a.event.type === "task.turn.completed" || a.event.type === "task.turn.failed") internal.turnTold(a.project, t.id);
         const asks = a.event.type === "task.blocked" && !a.event.permission;
         const how = asks ? `\n\nAnswer it with crew_send if you can. If it is the operator's decision, or you are not sure, pass it up: planner_do with action {"type":"report.pass-up","id":"${t.id}","note":"what you would choose"}, and ask the operator in your tab.` : "";
         internal.post(a.project, parent.id, asks ? "crew-question" : "crew-report", `crew:${a.record.name ?? a.record.id.slice(0, 8)}`, `${t.id}${t.step ? ` (step ${t.step})` : ""}: ${a.message}${how}`);

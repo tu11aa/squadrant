@@ -46,7 +46,7 @@ function setup() {
   const crewUp = async (id: string) => { s.crews[`crew-${id}`] = crewRecord(`crew-${id}`, "working", { name: id }); await up(id, { role: "crew", side: undefined, crewTaskId: `crew-${id}` }); };
   /** The operator types in the tab: a turn begins. What the hook answers. */
   const type = (text: string, id = "t1") => { s.now += 1000; planner.prompted("alpha", { ...who(id), text }); s.now += 10; be(id, "busy"); return planner.drain("alpha", who(id)); };
-  const turnEnds = (id = "t1", waits = false) => { s.now += 1000; be(id, "idle"); if (!task(id).holder?.crewTaskId) planner.stopped("alpha", { ...who(id), waits, at: s.now }); };
+  const turnEnds = (id = "t1", waits = false) => { s.now += 1000; be(id, "idle"); planner.stopped("alpha", { ...who(id), waits, at: s.now }); };
   const wait = async (seconds: number) => { for (let i = 0; i < seconds; i += 5) await tick(5000); };
   const says = (type: "task.done" | "task.blocked", message: string, id: string) => {
     const rec = s.crews[`crew-${id}`] = { ...s.crews[`crew-${id}`], state: type === "task.done" ? "done" : "blocked" };

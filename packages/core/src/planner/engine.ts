@@ -505,8 +505,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     const reply = run(project, action, by, effects);
     refreshTold(project);
     const task = reply.task && store.get(project, reply.task.id);
-    // Someone else changed the record; a captain's own changes must not have the daemon ask it again.
-    if (task?.nudge && !(by.role === "captain" && by.task === task.id)) { delete task.nudge; store.put(task); }
+    // Someone else changed the record; a session's own changes must not have the daemon ask it again.
+    if (task?.nudge && !((by.role === "captain" || by.role === "crew") && by.task === task.id)) { delete task.nudge; store.put(task); }
     if (task && TAKES_UP.has(action.type) && (task.stage !== "backlog" || action.type === "task.retry") && (by.role === "operator" || by.role === "commander")) takeUp(task, by);
     if (task && TAKES_OVER.has(action.type) && (by.role === "operator" || by.role === "commander")) theirs(task);
     const waits = effects.find((e) => e.kind !== "chat" && BACKGROUND.has(e.kind));
@@ -2159,7 +2159,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       // unless it is restarted right there.
       const pane = inPlace ? t.holder?.pane : undefined;
       t.holder = { ...h, ...(pane ? { pane } : {}) };
-      delete t.end; delete t.closedAt;
+      delete t.end; delete t.closedAt; delete t.began; delete t.turnTold;
       t.told = toldFacts(t, goalOf(t), isAuto(t));
       t.messages = t.messages.filter((m) => !(m.kind === "goal" && m.state === "pending"));
       // Not started yet: this is written before the launch.
@@ -2322,12 +2322,27 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.holder?.role !== "captain" && live(t)) internal.askForReport(project, id);
       });
     },
-    /** Something reached the session: its last turn end says nothing any more. */
-    turnStarted(project: string, id: string): void {
-      change(project, id, (t) => { if (t.turn) { delete t.turn; store.put(t); } });
+    /** Something reached the session: its last turn end says nothing any more, and a turn begins. */
+    turnStarted(project: string, id: string, at: number): void {
+      change(project, id, (t) => {
+        const asks = t.holder?.role !== "session";
+        if (!asks && !t.turn) return;
+        delete t.turn; delete t.turnTold;
+        if (t.nudge?.cut) delete t.nudge;
+        if (asks) t.began = at;
+        store.put(t);
+      });
     },
     turnReported(project: string, id: string, at: number, waits: boolean): void {
-      change(project, id, (t) => { t.turn = { at, ...(waits ? { waits } : {}) }; store.put(t); });
+      change(project, id, (t) => { t.turn = { at, ...(waits ? { waits } : {}) }; delete t.began; store.put(t); });
+    },
+    /** Its turn died on an API error: that is told already, and nobody cut it off. */
+    turnFailed(project: string, id: string): void {
+      change(project, id, (t) => { if (t.began !== undefined) { delete t.began; store.put(t); } });
+    },
+    /** How its turn ended was sent to the captain of this crew. */
+    turnTold(project: string, id: string): void {
+      change(project, id, (t) => { t.turnTold = deps.now(); store.put(t); });
     },
     /** Its turn is over, the record says it is at work and nothing explains why: ask once. */
     askForReport(project: string, id: string): void {
@@ -2337,13 +2352,28 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "report.asked-for", "Ended its turn without a report; asked for it", DAEMON);
       });
     },
-    /** It was asked and is silent again (`true`), or turns out to be waiting for something after all. */
-    silent(project: string, id: string, silent: boolean): void {
+    /** It was asked and is silent again, or its turn was `cut` off (then nobody asked it). The captain of a crew is told; else the card waits. */
+    silent(project: string, id: string, cut = false): void {
       change(project, id, (t) => {
-        if (!t.nudge || !!t.nudge.silentAt === silent) return;
-        if (!silent) { delete t.nudge.silentAt; store.put(t); return; }
-        t.nudge.silentAt = deps.now();
-        save(t, "report.missing", "Ended its turn without a report again", DAEMON);
+        if (t.nudge?.silentAt || (!t.nudge && !cut)) return;
+        const now = deps.now();
+        t.nudge = { at: t.nudge?.at ?? now, silentAt: now, ...(cut ? { cut } : {}) };
+        save(t, "report.missing", cut ? "Its turn was cut off, and nothing was said since" : "Ended its turn without a report again", DAEMON);
+        const captain = captainOf(t);
+        if (!captain) return;
+        const its = `${t.id} "${t.title}"${t.step ? ` (step ${t.step})` : ""}: the turn of your crew "${t.holder?.name}"`;
+        message(captain, "crew-report", "daemon", cut
+          ? `${its} was cut off by a person (Esc, or a permission that was denied), and nothing was said since. It was not asked to go on. Look with crew_read what it was doing. Send it on with crew_send only when you know why it was stopped; else ask the operator with report.ask.`
+          : `${its} ended without a signal. It was asked once for its report and is silent again. Look with crew_read what it did, then tell it with crew_send how to go on. The operator is not told of this.`);
+        store.put(captain);
+      });
+    },
+    /** It waits for something after all. */
+    notSilent(project: string, id: string): void {
+      change(project, id, (t) => {
+        if (!t.nudge?.silentAt) return;
+        if (t.nudge.cut) delete t.nudge; else delete t.nudge.silentAt;
+        store.put(t);
       });
     },
     closingByUs(project: string, id: string, at: number): void {
@@ -2351,7 +2381,12 @@ export function createPlannerEngine(deps: EngineDeps) {
     },
     /** The session ended at `at`; whether that is worth a line is decided once squadrant's own closing had its say. */
     sessionGone(project: string, id: string, at: number): void {
-      change(project, id, (t) => { if (!t.end) { t.end = { at }; store.put(t); } });
+      change(project, id, (t) => {
+        const over = t.began !== undefined && t.began <= at; // a turn that ended with its session was not cut off
+        if (over) delete t.began;
+        if (!t.end) t.end = { at }; else if (!over) return;
+        store.put(t);
+      });
     },
     sessionBack(project: string, id: string): void {
       change(project, id, (t) => { delete t.end; store.put(t); });
@@ -2428,6 +2463,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (who.role !== "captain" || who.task !== t.parent) return;
         const q = t.question;
         const parent = parentOf(t);
+        if (t.nudge) { delete t.nudge; store.put(t); }
         deps.copy?.(t, "message", { from: "captain", text });
         // The crew can answer before the send has returned: that report is about this message, and stays.
         const answeredIt = (t.finished?.at ?? t.gaveUp?.at ?? 0) > sentAt;
@@ -2459,9 +2495,15 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (!t) return;
       const by: PlannerActor = { role: "crew", via: "daemon", task: t.id };
       const open = t.stage === "planning" || t.stage === "progress";
+      const hooks = t.holder!.agent === "claude"; // they report its turns, and whether something of its own still runs
       switch (ev.type) {
+        case "task.started": case "task.turn.started": if (!hooks) internal.turnStarted(t.project, t.id, at ?? deps.now()); return;
+        case "task.turn.failed": internal.turnFailed(t.project, t.id); return;
         case "task.first-turn.confirmed": if (t.setup) internal.stepOk(t.project, t.id, "pickup"); return;
-        case "task.turn.completed": internal.turnEnded(t.project, t.id); return;
+        case "task.turn.completed":
+          internal.turnEnded(t.project, t.id);
+          if (!hooks) internal.turnReported(t.project, t.id, at ?? deps.now(), false);
+          return;
         case "task.blocked":
           { const text = ev.question.replace(MUST_WAIT, "") || ev.question;
             if (!open || ev.permission || rec.state !== "blocked" || t.question?.text === text) return;
