@@ -160,6 +160,10 @@ export interface PlannerCheck {
   prText?: string;
   /** Only on a card that Patrol made: what of its dangerous list the changed files are. Empty: looked, and nothing. */
   dangers?: string[];
+  /** t51, work without code in the project's own checkout: what lay there, and what its session said about it. */
+  left?: { says: string; why: string };
+  /** t51: that checkout as it was then, to see work that is done there later: its commit, and a mark of the files that were not committed. */
+  lay?: { sha: string; files: string };
   /** t94: the base has this commit, though no pull request says so. Looked up only in a project that stacks. */
   landed?: true;
 }
@@ -532,8 +536,8 @@ export type PlannerLiveResult = "holds" | "partly" | "does not hold";
 /** `not made`: its session said why it could not be made. */
 export type PlannerLiveFound = PlannerLiveResult | "not made";
 
-/** What a session says about its own work when it reports finished. `liveResult`: as it came, one of `PlannerLiveResult` or not. */
-export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; liveResult?: string; prText?: string; worktree?: string }
+/** What a session says about its own work when it reports finished. `liveResult`: as it came, one of `PlannerLiveResult` or not. `leftWork`: whose the work is that lies in the project's own checkout, or why it stays there. */
+export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; liveResult?: string; prText?: string; worktree?: string; leftWork?: string }
 
 // ── the one door ─────────────────────────────────────────────────────────────
 

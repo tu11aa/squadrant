@@ -1124,7 +1124,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         const c = t.finished?.check;
         if (t.finishing?.phase === "pre") return { message: `Recorded. The work passed the local gate; now the project's steps before review run (${t.finishing.steps.map((s) => s.name).join(", ")}). The operator is asked when they are through. If one fails you are told, and you solve it.`, task: t };
         if (t.finishing || t.stage === "done") return { message: "Recorded. Done goes on, as the operator said before.", task: t };
-        return { message: `Recorded. The operator decides if it is done.${c && !c.code ? ` No commits of its own were found in ${c.cwd}, so it counts as work without code. If there is code in another worktree, report again with 'worktree'.` : ""}`, task: t };
+        return { message: `Recorded. The operator decides if it is done.${c && !c.code ? ` No commits of its own were found in ${c.cwd}, so it counts as work without code. If there is code in another worktree, report again with 'worktree'.${c.left ? ` The card shows what lies there (${c.left.says}) and what you said about it.` : ""}` : ""}`, task: t };
       }
       case "report.step-done": case "report.step-failed": {
         const s = sessionStep(t);

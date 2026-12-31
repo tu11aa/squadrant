@@ -101,7 +101,7 @@ function roundLines(t: PlannerCard): string[] {
 export function checkLines(t: Pick<PlannerCard, "finished">): string[] {
   const c = t.finished?.check;
   if (!c) return [];
-  if (!c.code) return ["No code of its own"];
+  if (!c.code) return ["No code of its own", ...(c.left ? [`Left in the project's own checkout: ${c.left.says}. The session says: ${oneLine(c.left.why)}`] : [])];
   return [
     `Commit ${c.sha?.slice(0, 8)} on ${c.branch}`, ...(c.evidence === "green" ? ["Verify evidence green"] : []), ...(c.ci === "green" ? ["CI green"] : []),
     ...(c.liveCheck ? [`Live check${c.liveCheckOlder ? ", older than the last commit" : ""}: ${c.liveCheck}`] : []), ...(c.noLiveCheck ? [`No live check: ${c.noLiveCheck}`] : []),

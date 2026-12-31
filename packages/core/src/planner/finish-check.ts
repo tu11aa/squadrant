@@ -1,6 +1,7 @@
 // The check behind "finished": squadrant looks at the work itself instead of taking a session's word for it.
 // Everything that is missing is named at once, so that a session does not find out one thing per try.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { liveFolder, runDir, SQUADRANT_GENERATED_PATHS, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy } from "@squadrant/shared";
@@ -39,6 +40,8 @@ export interface FinishInput {
   /** Undefined: there is none. Throws when GitHub could not say. */
   prOf(cwd: string): Promise<PrFacts | undefined>;
   now: number;
+  /** When the card was made: in a checkout without a remote, its commits since then may be this task's. */
+  since: number;
 }
 
 const git = (cwd: string, ...args: string[]): Promise<string | undefined> => new Promise((done) => {
@@ -48,6 +51,26 @@ const git = (cwd: string, ...args: string[]): Promise<string | undefined> => new
 /** What is not committed, without what squadrant itself puts into a worktree. */
 const uncommitted = async (cwd: string): Promise<string[] | undefined> =>
   (await git(cwd, "status", "--porcelain", "--untracked-files=all"))?.split("\n").filter((l) => l && !(l.startsWith("??") && SQUADRANT_GENERATED_PATHS.includes(l.slice(3))));
+
+/**
+ * t51: what lies in the project's own checkout, under the project's folder. `files`: not committed, without what
+ * squadrant puts there and without a repo of its own in it (a worktree). `mark` changes when one of them does.
+ * Undefined: git could not read it.
+ */
+async function filesIn(root: string): Promise<{ files: string[]; mark: string } | undefined> {
+  const [prefix, out] = await Promise.all([git(root, "rev-parse", "--show-prefix"), git(root, "-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all", "--", ".")]);
+  if (prefix === undefined || out === undefined) return undefined;
+  const below = (f: string) => f.slice(prefix.length);
+  const files = out.split("\n").map((l) => ({ isNew: l.startsWith("??"), file: l.replace(/^\s*\S+\s+/, "").replace(/^.* -> /, "").replace(/^"(.*)"$/, "$1") }))
+    .filter(({ isNew, file }) => file && !(isNew && (file.endsWith("/") || SQUADRANT_GENERATED_PATHS.includes(below(file))))).map((x) => x.file);
+  const state = files.map((f) => { const st = statSync(join(root, below(f)), { throwIfNoEntry: false }); return `${f} ${st ? `${st.size} ${st.mtimeMs}` : "gone"}`; });
+  return { files, mark: createHash("sha256").update(state.join("\n")).digest("hex").slice(0, 16) };
+}
+/** Commits of that checkout, without merges, that change something in the project's folder. */
+async function commitsIn(root: string, ...which: string[]): Promise<number | undefined> {
+  const n = await git(root, "rev-list", "--count", "--no-merges", ...which, ...((await git(root, "rev-parse", "--show-prefix")) ? ["--", "."] : []));
+  return n === undefined ? undefined : Number(n);
+}
 
 const SHARED = ["develop", "main", "master"];
 export const defaultBranch = async (cwd: string) => (await git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"))?.replace(/^origin\//, "");
@@ -153,6 +176,11 @@ export async function movedSince(c: PlannerCheck, o: { commits?: boolean } = {})
 
 /** #1318: is there work that the check did not see? Git that cannot be read says nothing. */
 export async function workChanged(c: PlannerCheck): Promise<boolean> {
+  if (c.lay) {
+    // What was pulled is on a remote. A commit made here is not, until it is pushed.
+    const [n, now] = await Promise.all([commitsIn(c.cwd, "HEAD", `^${c.lay.sha}`, "--not", "--remotes"), filesIn(c.cwd)]);
+    return !!n || (!!now && now.mark !== c.lay.files);
+  }
   if (!c.sha || !existsSync(c.cwd)) return false;
   const [sha, files] = await Promise.all([git(c.cwd, "rev-parse", "HEAD"), uncommitted(c.cwd)]);
   return (!!sha && sha !== c.sha) || !!files?.length;
@@ -227,6 +255,26 @@ function pageMissing(path: string): string | undefined {
   return undefined;
 }
 
+/**
+ * t51: squadrant cannot tell whose work it is that lies in the project's own checkout. The session can, so it is asked,
+ * and the card shows its answer.
+ */
+async function noCodeInRoot(i: FinishInput, sha: string, onShared: string | undefined): Promise<PlannerCheck> {
+  const cwd = resolve(i.root), why = i.claim.leftWork?.trim();
+  // On a branch of its own there are no commits: with one, the work is checked as in a worktree.
+  const remote = onShared && await git(cwd, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${onShared}`);
+  const [lies, commits] = await Promise.all([filesIn(cwd), !onShared ? 0 : remote ? commitsIn(cwd, "HEAD", `^${remote}`) : commitsIn(cwd, `--max-age=${Math.floor(i.since / 1000)}`, "HEAD")]);
+  const unread = "git could not read the project's own checkout.";
+  if ((!lies || commits === undefined) && !why) throw new NotFinished([unread], [unread]);
+  const f = lies?.files ?? [];
+  const says = [
+    ...(f.length ? [`${f.length} file${f.length === 1 ? "" : "s"} not committed (${f.slice(0, 5).join(", ")}${f.length > 5 ? ` and ${f.length - 5} more` : ""})`] : []),
+    ...(commits ? [`${commits} commit${commits === 1 ? "" : "s"} on ${onShared} ${remote ? `that ${commits === 1 ? "is" : "are"} not on its remote` : "since the card was made"}`] : []),
+  ].join(" and ") || (!lies || commits === undefined ? "git could not read it" : "");
+  if (says && !why) throw new NotFinished([`Work lies in the project's own checkout. In ${cwd}: ${says}. If it is this task's, put it on a branch in a worktree of its own and report again with that folder as worktree. If not, pass whose it is, or why it stays there, as leftWork (crew signal: left_work, by hand: --left-work); the card shows it.`]);
+  return { at: i.now, code: false, cwd, ...(lies ? { lay: { sha, files: lies.mark } } : {}), ...(says && why ? { left: { says, why } } : {}) };
+}
+
 export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const { claim } = i;
   const cwd = claim.worktree ? resolve(claim.worktree) : i.cwd ?? i.root;
@@ -253,7 +301,8 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   // What lies in the project's own checkout may be anyone's: files, and commits on a branch that others use too.
   const fromBelow = i.below && Number(await git(top, "rev-list", "--count", `${await refOf(top, i.below.branch)}..HEAD`));
   const ahead = fromBelow !== undefined && !Number.isNaN(fromBelow) ? fromBelow : base ? base.ahead : 1;
-  if (own ? !ahead && !files?.length : !ahead || onShared) return { at: i.now, code: false, cwd: top, ...(own ? { sha } : {}) };
+  if (own && !ahead && !files?.length) return { at: i.now, code: false, cwd: top, sha };
+  if (!own && (!ahead || onShared)) return noCodeInRoot(i, sha, onShared ? branch : undefined);
 
   const missing: string[] = [], unread: string[] = [];
   const noAnswer = (says: string) => { missing.push(says); unread.push(says); };

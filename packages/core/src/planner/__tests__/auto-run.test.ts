@@ -1,5 +1,5 @@
 // t35: automatic mode on a real repo with real steps, tick by tick. Only the sessions, GitHub, the clock and the Mac are played.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { taskPaneKey } from "../runtime.js";
@@ -30,7 +30,9 @@ describe("a run", () => {
     await x.until(() => x.s.starts.includes("t4"), "the next goal");
     expect(x.card("t2")).toMatchObject({ column: "waiting", parked: { reason: "Delete the old table?" } });
     expect(x.run()?.active).toBe("g2");
-    await x.up("t4", false); await x.act({ type: "report.finished", id: "t4", note: "looked into it" }, x.cap("t4"));
+    await x.up("t4", false);
+    x.w.planner.holder("alpha", "t4", { role: "captain", name: "t4", side: "t4", agent: "claude", sessionId: "s-t4", cwd: join(x.dir, "p") }); writeFileSync(join(x.dir, "p/loose"), "x");
+    await x.act({ type: "report.finished", id: "t4", note: "looked into it", leftWork: "notes" }, x.cap("t4"));
     await x.until(() => !!x.run()?.endedAt, "the end of the run");
     expect(x.card("t4").stage).toBe("done"); expect(x.s.starts).not.toContain("t3"); expect(x.s.awake).toBe(false);
     expect(readFileSync(join(x.dir, "p/../shipped"), "utf-8").trim()).toBe("t1");
@@ -44,7 +46,7 @@ describe("a run", () => {
     expect(text).toMatch(/- t2 "Card 2": Delete the old table\? Answer in/);
     expect(text).toContain('- t3 "Card 3": in the backlog, phase 2');
     expect(text).toContain('- t1 "Card 1": no live check: a test');
-    expect(text).toContain('- t4 "Card 4": work without code');
+    expect(text).toContain('- t4 "Card 4": work without code: nothing was reviewed or merged; left in the project\'s own checkout: 1 file not committed (loose). Its session says: notes');
     expect(text.match(/The goal is not marked reached: that is yours to say\./g)).toHaveLength(2);
     expect(x.s.operator.at(-1)).toMatch(/^Automatic mode, .*: 2 done, 2 decided for you, 1 waiting for you\.\n- t2 "Card 2": Delete the old table\?\nReport: /);
 

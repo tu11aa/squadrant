@@ -81,7 +81,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/planner/engine.ts:1635
   - packages/core/src/planner/heal.ts:127
   - packages/core/src/telegram/bridge.test.ts:201
-  - packages/shared/src/planner.ts:566
+  - packages/shared/src/planner.ts:570
   - packages/web/src/planner/client.ts:160
 - `task.failed`
   - packages/agents/src/codex/driver.ts:135

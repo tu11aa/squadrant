@@ -231,7 +231,7 @@ function left(t: PlannerTask, held?: string): string {
 function unchecked(t: PlannerTask): string | undefined {
   const c = t.finished?.check;
   if (!c) return "its work was not looked at by squadrant";
-  if (!c.code) return "work without code: nothing was reviewed or merged";
+  if (!c.code) return `work without code: nothing was reviewed or merged${c.left ? `; left in the project's own checkout: ${c.left.says}. Its session says: ${line(c.left.why)}` : ""}`;
   if (c.noLiveCheck) return `no live check: ${line(c.noLiveCheck)}`;
   return c.liveCheckOlder ? "its live check is older than its last commit" : undefined;
 }
