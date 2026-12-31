@@ -26,6 +26,7 @@ export * from "./lib/config-version.js";
 export * from "./lib/update-check.js";
 export * from "./lib/config-io.js";
 export * from "./lib/fs-atomic.js";
+export * from "./lib/live-runs.js";
 export * from "./lib/git-worktree.js";
 export * from "./lib/resolve-text-input.js";
 export * from "./lib/runtime-sync.js";

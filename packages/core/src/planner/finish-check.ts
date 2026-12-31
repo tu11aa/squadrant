@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { SQUADRANT_GENERATED_PATHS, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy } from "@squadrant/shared";
+import { liveFolder, runDir, SQUADRANT_GENERATED_PATHS, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy } from "@squadrant/shared";
 import { evidenceVerdict } from "../evidence-gate.js";
 import { headline, Refused } from "./refused.js";
 import { takeInSquash } from "./stack.js";
@@ -189,8 +189,8 @@ export const howToMerge = (c: Conflict): string =>
  * When the newest thing of a live check was written: a file, or the newest file in its folder. A page that is made
  * from review.json can be made again at any time, which is no new check: it does not count.
  */
-function writtenAt(path: string): number {
-  const st = statSync(path);
+function writtenAt(live: string): number {
+  const path = runDir(live), st = statSync(path);
   if (!st.isDirectory()) return st.mtimeMs;
   const made = existsSync(join(path, "review.json"));
   return Math.max(made ? 0 : st.mtimeMs, ...readdirSync(path, { withFileTypes: true }).filter((e) => e.isFile() && !(made && e.name === "review.html")).map((e) => statSync(join(path, e.name)).mtimeMs));
@@ -202,21 +202,26 @@ export class NotFinished extends Refused {
   constructor(readonly missing: string[], readonly unread: string[] = []) { super(`Not recorded as finished yet:\n${missing.map((m) => `- ${m}`).join("\n")}\nThen report finished again.`, missing.filter((m) => !unread.includes(m)).map(headline), unread.join(" ") || undefined); }
 }
 
-const NO_LIVE_CHECK = "No live check. Run the changed product and pass the folder of that run, with its review.html, as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.";
+const NO_LIVE_CHECK = "No live check. Run the changed product and pass the folder of the live check, the one that holds its runs, as liveCheck (by hand: squadrant live-check run <folder> first, then review.json in the folder it prints). If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.";
 /** The template as it ships: its data block starts with this. */
 const SAMPLE = /id="data">\s*\{\s*"sample":\s*true/;
 /**
- * t100: what the operator opens to review a live check is one page: review.html in the folder of the run, or an .html
- * file. Undefined when it is there and filled.
+ * t100: what the operator opens to review a live check is one page: review.html in the folder of the run (of a folder
+ * that holds runs, the newest), or an .html file. Undefined when it is there and filled.
  */
 function pageMissing(path: string): string | undefined {
   if (!existsSync(path)) return `The live check ${path} does not exist.`;
-  const folder = statSync(path).isDirectory() ? path : dirname(path), page = folder === path ? join(path, "review.html") : path;
-  const make = `Write what was checked to ${join(folder, "review.json")} (format: squadrant live-check page --help), run 'squadrant live-check page ${folder}', and pass that folder.`;
-  if (!/\.html?$/i.test(page) || !existsSync(page)) return `No review page: ${path} ${folder === path ? "has no review.html" : "is no page"}. ${make}`;
+  const isDir = statSync(path).isDirectory();
+  const folder = isDir ? runDir(path) : dirname(path), page = isDir ? join(folder, "review.html") : path;
+  // t133: where nothing was written yet, a check by hand starts with a run folder of its own.
+  const live = liveFolder(folder), format = "(format: squadrant live-check page --help)";
+  const make = live !== folder || existsSync(join(folder, "review.json"))
+    ? `Write what was checked to ${join(folder, "review.json")} ${format}, run 'squadrant live-check page ${folder}', and pass ${live}.`
+    : `Run 'squadrant live-check run ${live}', write what was checked to review.json in the folder it prints ${format}, run 'squadrant live-check page ${live}', and pass ${live}.`;
+  if (!/\.html?$/i.test(page) || !existsSync(page)) return `No review page: ${path} ${isDir ? "has no review.html" : "is no page"}. ${make}`;
   if (SAMPLE.test(readFileSync(page, "utf-8"))) return `The review page is the unfilled sample: ${page}. ${make}`;
   const json = join(folder, "review.json");
-  if (folder === path && existsSync(json) && statSync(json).mtimeMs > statSync(page).mtimeMs + 1000) return `The review page is older than what was checked: ${json} was changed after ${page} was made. Run 'squadrant live-check page ${folder}' again.`;
+  if (isDir && existsSync(json) && statSync(json).mtimeMs > statSync(page).mtimeMs + 1000) return `The review page is older than what was checked: ${json} was changed after ${page} was made. Run 'squadrant live-check page ${folder}' again.`;
   return undefined;
 }
 

@@ -113,7 +113,8 @@ guided first run — come back here when you need the details.
 | `squadrant crew list <project>` | List live crews for a project |
 | `squadrant sessions [--json] [--agent <name>] [--project <name>] [--live-only]` | List live agent sessions squadrant can introspect (read-only; [#669](https://github.com/tu11aa/squadrant/issues/669)) |
 | `squadrant whoami [--json]` | Show the agent session calling the command (read-only; [#669](https://github.com/tu11aa/squadrant/issues/669)) |
-| `squadrant live-check page <folder>` | Make the one `review.html` of a live check from its `review.json` ([one page per live check](#one-page-per-live-check)) |
+| `squadrant live-check run <folder>` | Make the folder of a new run of a live check and print it ([every run is kept](#every-run-is-kept-t133)) |
+| `squadrant live-check page <folder>` | Make the one `review.html` of a run from its `review.json` ([one page per live check](#one-page-per-live-check)) |
 | `squadrant shutdown [project]` | Graceful shutdown. Closes the project's workspace whether or not it is pinned (unpins first, like `launch --fresh`); a refused close prints cmux's reason |
 | `squadrant effort [max\|balance\|low]` | Get or set the global crew tokenomics dial (no arg prints current) |
 | `squadrant slots [--json]` / `slots set [--mode on\|off] [--slots <n>] [--workers <n>] [--priority <project>=<high\|normal\|low> …]` | What holds a test slot and what waits, and the settings. See [Test slots](#test-slots). |
@@ -2665,7 +2666,7 @@ The skill is in `CREW_SKILLS`, so a crew that checks a whole goal can load it.
 
 ### One page per live check
 
-Every live check, of one card or of a whole goal, ends in one `review.html` in the folder of the run. "Finished" is refused without it ([the local gate](#what-finished-needs-the-local-gate)).
+Every run of a live check, of one card or of a whole goal, ends in one `review.html` in the folder of the run. "Finished" is refused without it ([the local gate](#what-finished-needs-the-local-gate)).
 
 - **`squadrant live-check page <folder>`** makes it from `<folder>/review.json`: title, build, result, how it was run, the checks with their status, what was seen and picture names, defects, what is not covered. `--help` shows the format; the skill explains it. The command needs no daemon.
 - **Everything is inside the file**, pictures and logs too, because the board and the Documents tab show a page in a sandbox without the folder beside it. Every `.md` file of the folder is added as a log, other files when they are named. A picture no check names is shown under "Other pictures" and counts as no check.
@@ -2673,6 +2674,15 @@ Every live check, of one card or of a whole goal, ends in one `review.html` in t
 - **It refuses**, naming everything at once: no title, build, result or checks; an unknown status; a picture or file that is not in the folder; a FAIL without expected and found; a page over 60 MB (the board serves up to 64).
 - **`checks.mjs`** in the skill is for a check script. It runs the checks one at a time and writes `review.json`, with the console, the requests, the server's log lines and the steps of each check (200 lines of a kind at most, values that look like a token or password blanked). A failed expectation is a FAIL; any other error is UNSURE, as the step broke. With a Playwright `page`, or without a browser.
 - **The page** has the result on top, then what needs your eyes (or everything, when nothing does), OK and Concern for each check and "Copy my feedback". A passed check without a picture is one line. "Debug details" is off when the page opens. Marks are kept by the browser only for a page opened from disk; from the board they are lost on reload, so copy the feedback first.
+
+#### Every run is kept (t133)
+
+The folder of a card's live check holds one folder per run, `run-YYYYMMDD-HHMMSS` (with `-2` and so on within one second). `checks.mjs` makes a new one each time a script runs; by hand, `squadrant live-check run <folder>` does. Nothing writes into the folder of an earlier run. A corrected `review.json` with the page made again is the same run.
+
+- **What is reported** is the folder of the live check. Given it, `live-check page` and the check of "finished" take the newest run that wrote a `review.json` or a page.
+- **On the card** the "live check" link says how many runs there are and opens the newest page. Documents lists every run, newest first: which of how many, when, the commit (`build`) and the number of checks per status.
+- **A run whose script broke** before it wrote `review.json` is listed as "no result" and opens in Finder. A step that broke inside a run counts as `unsure`.
+- **A folder from before** there were runs works as it did. When a run is added to it, what was in it counts as the first one, by the time it was written.
 
 ## Config
 

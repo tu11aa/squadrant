@@ -5,6 +5,7 @@
 import { Command } from "commander";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { newRun } from "@squadrant/shared";
 import { NoPage, STATUSES, writeReviewPage } from "../lib/live-check-page.js";
 
 /** Shipped with this build (`<root>/dist/index.js`), so the page always fits the command that fills it. */
@@ -23,9 +24,16 @@ export const EXAMPLE = {
 export const liveCheckCommand = new Command("live-check").description("The review page of a live check");
 
 liveCheckCommand
+  .command("run <folder>")
+  .description("Make the folder of a new run inside the folder of a live check and print it; earlier runs stay")
+  .action((folder: string) => { console.log(newRun(resolve(folder))); });
+
+liveCheckCommand
   .command("page <folder>")
-  .description("Make review.html from review.json in the folder of a live check, with its pictures and logs inside")
+  .description("Make review.html from review.json in the folder of a run, with its pictures and logs inside; given the folder that holds the runs, the newest one")
   .addHelpText("after", `
+By hand, run 'squadrant live-check run <folder>' first and write review.json in the folder it prints, so that an earlier run stays.
+
 review.json:
 ${JSON.stringify(EXAMPLE, null, 2)}
 

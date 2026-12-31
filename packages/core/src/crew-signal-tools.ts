@@ -18,7 +18,7 @@ const IDS = {
 
 /** In a project with task records, done and review are refused until these are there; the refusal names what is missing. */
 const CLAIM = {
-  live_check: "The folder of the live check you ran on the changed product. It must hold review.html (squadrant live-check page <folder>; format: squadrant live-check page --help); an .html file is taken too.",
+  live_check: "The folder of the live check you ran on the changed product, the one that holds its runs (by hand: squadrant live-check run <folder> first, then review.json in the folder it prints). It must have a review.html (squadrant live-check page <folder>; format: squadrant live-check page --help); an .html file is taken too.",
   no_live_check: "Instead of live_check: the reason why there was none. The operator sees it.",
   pr_text: "File with the pull request's title (first line) and body, when there is no pull request yet.",
 };
