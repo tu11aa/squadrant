@@ -71,7 +71,14 @@ export class CodexInteractiveDriver {
     c.start();
     c.on("notification", (n) => this.onNotification(n));
     c.on("serverRequest", (r) => this.onServerRequest(r));
-    c.on("closed", () => { this.client = undefined; this.handshakeP = undefined; this.serverRequestByTask.clear(); });
+    // The threads end with the process: forgotten here, the next line to a crew starts codex again and attaches its thread.
+    c.on("closed", () => {
+      this.client = undefined;
+      this.handshakeP = undefined;
+      this.serverRequestByTask.clear();
+      this.threadByTask.clear();
+      this.taskByThread.clear();
+    });
     return c;
   }
 
@@ -144,8 +151,7 @@ export class CodexInteractiveDriver {
     }
     const tid = this.threadByTask.get(taskId);
     if (!tid) throw new Error(`no thread for task ${taskId}`);
-    if (!this.client) throw new Error("codex is not running");
-    await this.client.sendTurn(tid, text, onTaken);
+    await this.client!.sendTurn(tid, text, onTaken);
   }
 
   async steer(taskId: string, text: string): Promise<void> {
