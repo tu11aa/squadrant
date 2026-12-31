@@ -64,8 +64,11 @@ export function tabOf(t: PlannerTask): string | undefined {
     : t.holder.role === "crew" ? (t.holder.side ? sideTitleFor : titleFor)(t.project, t.holder.name) : t.holder.name;
 }
 
-/** Does it run in a tab squadrant opened? A session the operator opened stays theirs when its task ends. */
-export const inOwnTab = (h: PlannerHolder): boolean => !!h.crewTaskId || (!!h.side && !h.pane);
+/**
+ * Is it squadrant's to close? A crew, or a side session: also one the operator opened that took a task and was
+ * restarted into its role, in the same tab (t70). A session that only holds a card stays the operator's own.
+ */
+export const isOurs = (h: PlannerHolder): boolean => !!h.crewTaskId || !!h.side;
 /** How long a session may take to end its turn after its task ended before the card says that it is still open. */
 const CLOSING_MS = 60_000;
 

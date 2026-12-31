@@ -16,7 +16,7 @@ import { captainPaneAllows } from "../daemon/captain-noise.js";
 import { REGISTRY_CLOSED, type PluginRoute, type PluginTarget } from "../plugin-control/types.js";
 import type { SessionActivity } from "../session-activity.js";
 import { parseAction, parseActor } from "./action.js";
-import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, moreWork, oldStep, overLimit, sessionStep, waitingOf, type SessionFacts } from "./board.js";
+import { buildBoard, columnOf, hasEnded, isOurs, lightOf, moreWork, oldStep, overLimit, sessionStep, waitingOf, type SessionFacts } from "./board.js";
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
@@ -253,7 +253,7 @@ export function createPlanner(deps: PlannerDeps) {
   function loose(project: string): PlannerLooseSession[] {
     const cfg = deps.config().projects[project];
     if (!cfg) return [];
-    const held = new Set(store.list(project).flatMap((t) => (t.holder?.sessionId && !(hasEnded(t) && !inOwnTab(t.holder)) ? [t.holder.sessionId] : [])));
+    const held = new Set(store.list(project).flatMap((t) => (t.holder?.sessionId && !(hasEnded(t) && !isOurs(t.holder)) ? [t.holder.sessionId] : [])));
     const ignored = new Set(store.meta(project).dismissed);
     const commander = deps.activity(`captain:${project}`)?.sessionId;
     return (deps.host()?.sessions() ?? [])
