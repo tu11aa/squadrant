@@ -1108,7 +1108,8 @@ export function createPlanner(deps: PlannerDeps) {
       for (const p of projects()) for (const t of store.list(p)) {
         if (t.stage === "dropped") continue;
         if (t.pr) {
-          const s = t.pr.state === "open" ? await host.prState(t.pr.url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
+          // t94: a closed one holds the card that would build on it, until it is open again.
+          const s = t.pr.state === "open" || (t.pr.state === "closed" && phaseOf(t) && stacks(p)) ? await host.prState(t.pr.url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
           if (s) internal.prState(p, t.id, s);
         } else if (t.holder?.cwd && t.holder.cwd !== deps.config().projects[p]?.path && (t.stage === "planning" || t.stage === "progress")) {
           // Nobody told us about a PR: the task's own branch does.
@@ -1185,6 +1186,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (await contains(root, c.sha, `origin/${c.base}`)) internal.landed(p, id);
     }
     if (!t.stack || t.checksGoal || t.stage === "dropped") return;
+    if (isMerged(t)) { internal.stackOver(p, id); return; } // it went in itself, so everything below it did
     const lower = store.get(p, t.stack.on), its = lower?.finished?.check;
     if (!lower) return;
     if (!t.stack.squash && isMerged(lower)) {

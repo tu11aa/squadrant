@@ -191,6 +191,16 @@ describe("the lower one is merged", () => {
     await x.act({ type: "task.done", id: "t2" }); await x.until(() => x.card("t2").stage === "done");
     expect(() => x.read("asked")).toThrow(); // it would have asked for a review of what is in
   });
+  it("both at once: nothing is left to take in", async () => {
+    const x = await two(); x.merge("t1", "squash"); x.merge("t2", "squash"); await x.poll();
+    expect(x.card("t2").stack).toBeUndefined(); expect(x.card("t2").fixing).toBeUndefined();
+  });
+  it("a pull request that was closed holds the next card until it is open again", async () => {
+    const x = setup(); await x.plan("t1 > t2", 2);
+    await x.up("t1"); x.commit(x.wt("t1"), "one", "1"); await x.passes("t1");
+    x.s.prs["crew/t1"].state = "closed"; await x.poll(); await expect(x.act({ type: "task.start", id: "t2" })).rejects.toThrow("was closed and not merged");
+    x.s.prs["crew/t1"].state = "open"; await x.poll(); expect(await x.up("t2")).toBe("crew/t1");
+  });
   it("the next card starts from develop", async () => {
     const x = setup(); await x.plan("t1 > t2", 2);
     await x.up("t1"); const a = x.commit(x.wt("t1"), "one", "1"); await x.passes("t1"); x.merge("t1", "merge"); await x.poll();
