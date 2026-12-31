@@ -24,7 +24,7 @@ import type { PlannerStore } from "./store.js";
 import { above, below, buildsOn, needsAnswer, sideBySide, stackSays, takeInSquash } from "./stack.js";
 import { ticketsIn, ticketsOf, whoHas } from "./tickets.js";
 import { goalNews, phaseSays, relatedDone, relatedLine, standing, toldFacts, toldLine } from "./told.js";
-import { FIX_TRIES, goalView, hasEnded, inOwnTab, inSetup, moreWork, oldStep, openWork, overLimit, phaseOf, phasesOf, sessionStep } from "./board.js";
+import { FIX_TRIES, goalView, hasEnded, isOurs, inSetup, moreWork, oldStep, openWork, overLimit, phaseOf, phasesOf, sessionStep } from "./board.js";
 
 export type PlannerEffect =
   | { kind: "judge" | "start" | "close" | "resume" | "bind" | "compact"; project: string; task: string }
@@ -1028,7 +1028,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.close-session": {
         if (!t.holder) throw new Error(`${t.id} has no session`);
         if (ended) {
-          if (!inOwnTab(t.holder)) throw new Error("that session is your own; close it in its tab");
+          if (!isOurs(t.holder)) throw new Error("that session is your own; close it in its tab");
           t.closing = { at: deps.now(), now: true, by };
           store.put(t);
           return { message: `Closing ${holderSays(t)}. It can be reopened.`, task: t };
@@ -1534,7 +1534,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     t.endedAt = deps.now();
     delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping; delete t.parked; delete t.autoAnswers;
     withdraw(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
-    const own = !!t.holder && inOwnTab(t.holder);
+    const own = !!t.holder && isOurs(t.holder);
     const closes = own && !keep, kept = own && !!keep;
     delete t.op;
     if (closes) t.closing = { at: deps.now(), by };
@@ -1660,13 +1660,13 @@ export function createPlannerEngine(deps: EngineDeps) {
 
   /**
    * #1318: nothing runs for a card in the backlog. Its session is closed as soon as its turn is over, with its
-   * worktree and conversation kept: a start opens it again. A tab the operator opened stays open. One at work is
+   * worktree and conversation kept: a start opens it again. A session that is not squadrant's (isOurs) stays open. One at work is
    * asked to stop first. Undefined: there is no session.
    */
   function closeAside(t: PlannerTask, by: PlannerActor): "stops" | "closes" | "own-turn" | "stays" | undefined {
     const { light, background } = deps.view(t);
     if (!t.holder || light === "none" || light === "closed") return undefined;
-    const own = inOwnTab(t.holder);
+    const own = isOurs(t.holder);
     if (own) t.closing = { at: deps.now(), by };
     if (itself(t, by)) return own ? "own-turn" : undefined;
     // Nobody answers the dialog of a card in the backlog: there is no turn end to wait for.

@@ -645,6 +645,35 @@ describe("a task that is over closes its session", () => {
     await expect(a.act({ type: "task.close-session", id: "t1" })).rejects.toThrow(/your own/);
   });
 
+  /** t70: a session that took the task and was restarted into its role, in the tab the operator opened. */
+  async function restartedInPlace() {
+    const a = setup();
+    const ref = { sessionId: "mine", agent: "claude", cwd: "/w/alpha", workspaceId: "w", surfaceId: "f" };
+    a.s.sessions = [{ ...ref, activity: "idle" }];
+    await a.act({ type: "session.take", as: "captain", title: "Mine", ...ref }, { role: "session", via: "cli" });
+    a.planner.holder("alpha", "t1", { role: "captain", name: "t1-mine", side: "t1-mine", agent: "claude", sessionId: "mine", cwd: "/w/alpha" }, true);
+    a.planner.intoRoleDone("alpha", "t1");
+    a.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    return a;
+  }
+
+  it("a session that took a task and was restarted into its role is closed like any other after done (t70)", async () => {
+    const a = await restartedInPlace();
+    await a.act({ type: "task.done", id: "t1" });
+    await a.tick(); await a.tick(120_000);
+    expect(ends(a)).toEqual(["end t1"]);
+    expect(a.planner.board().loose).toEqual([]);
+  });
+
+  it("'Close session' works on it, when done kept it open (t70)", async () => {
+    const a = await restartedInPlace();
+    await a.act({ type: "task.done", id: "t1", keepSessions: true });
+    expect(a.task("t1").facts).toEqual(["session-open"]);
+    await a.act({ type: "task.close-session", id: "t1" });
+    await a.tick(); await a.tick();
+    expect(ends(a)).toEqual(["end t1"]);
+  });
+
   it("reopened and started, it gets its conversation back and is not told to stop", async () => {
     const a = await up("captain", "busy");
     await a.act({ type: "task.done", id: "t1" });

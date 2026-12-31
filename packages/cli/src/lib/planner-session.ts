@@ -247,7 +247,7 @@ export async function endTaskSession(project: string, id: string): Promise<strin
   const h = t.holder;
   if (!h) throw new Error(`${id} has no session`);
   const sessions = () => listClaudeSessions().filter((s) => s.status !== "stale");
-  const running = () => sessions().some((s) => s.id === h.sessionId);
+  const running = () => sessions().find((s) => s.id === h.sessionId);
   try {
     if (h.crewTaskId) await runCrewClose(project, h.name, { keepWorktree: true });
     else {
@@ -259,7 +259,12 @@ export async function endTaskSession(project: string, id: string): Promise<strin
     }
   } catch (e) {
     // Its workspace or its tab is gone and so is the session: nothing is left to close.
-    if (running()) throw e;
+    const still = running();
+    if (still) {
+      // t70: in a tab the operator opened, maybe in another workspace: end the session, the tab keeps its shell.
+      if (!h.pane || !still.pid) throw e;
+      process.kill(still.pid, "SIGTERM");
+    }
   }
   for (let i = 0; i < 40 && running(); i++) await new Promise((r) => setTimeout(r, 250));
   if (running()) throw new Error("its session did not end");

@@ -149,8 +149,8 @@ function move(c,to){return to==='done'&&movesOf(c).indexOf('done')>=0?ending(c,'
 
 // ── done and drop: what becomes of the sessions (#1305) ──
 var remember=load('sq-planner-close',{});
-/** The open sessions squadrant opened that end with the card: its own, and those of the children that end with it. */
-function endsWith(c,kind){return [c].concat(kidsOf(M,c).filter(function(s){return !ended(s)&&(kind==='drop'||s.finished);})).filter(function(s){var h=s.holder;return h&&(h.crewTaskId||(h.side&&!h.pane))&&['none','closed','failed'].indexOf(s.light)<0;});}
+/** The open sessions of squadrant (a crew or a side session) that end with the card: its own, and those of the children that end with it. */
+function endsWith(c,kind){return [c].concat(kidsOf(M,c).filter(function(s){return !ended(s)&&(kind==='drop'||s.finished);})).filter(function(s){var h=s.holder;return h&&(h.crewTaskId||h.side)&&['none','closed','failed'].indexOf(s.light)<0;});}
 function working(c){return ['working','needs','starting'].indexOf(c.light)>=0;}
 function finishCard(c,kind,close,plain){var a={type:'task.'+kind};if(!close)a.keepSessions=true;if(plain)a.noWorkflow=true;return doCard(c,a);}
 /** Asked once per dialog: unsaved work per session. A check that fails is a reason too. */

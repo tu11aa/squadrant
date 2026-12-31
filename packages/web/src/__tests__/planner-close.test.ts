@@ -48,6 +48,18 @@ describe("the close-sessions dialog", () => {
     expect(p.sent).toEqual([{ type: "task.done", id: "t1" }]);
   });
 
+  it("counts a session that took a task and was restarted in its own tab (#1385)", async () => {
+    const taken = captain();
+    for (const kind of ["done", "drop"] as const) {
+      const p = page([card("t1", { holder: { ...taken.holder, pane: { workspaceId: "w", surfaceId: "s" } } })]);
+      p.P.ACTS[kind](p.c()); await p.tick();
+      expect(p.dialog()).toContain("1 session is open: the captain.");
+      p.change("endclose", false);
+      await p.confirm();
+      expect(p.sent).toEqual([{ type: `task.${kind}`, id: "t1", keepSessions: true }]);
+    }
+  });
+
   it("keeps the sessions when the box is unticked", async () => {
     const p = page(open);
     p.P.ACTS.done(p.c()); await p.tick();
