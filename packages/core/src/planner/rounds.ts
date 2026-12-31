@@ -63,7 +63,8 @@ export function playRound(was: PlannerRounds | undefined, said: RoundSaid, o: { 
   const looked: PlannerFinding[] = [];
   /** A second agent looked at a blocker. */
   const second = (f: PlannerFinding, w: SecondWord | undefined): void => {
-    if (!w || w.verdict === "stands" || f.level !== "blocker") return;
+    if (!w || f.level !== "blocker") return;
+    if (w.verdict === "stands") { f.says = `${f.says ? `${f.says}\n` : ""}A second agent looked, and it stands: ${w.says}`; return; }
     f.says = `A second agent ${w.verdict === "wrong" ? "disproved it" : `calls it ${w.verdict === "bug" ? "a bug" : "minor"}`}: ${w.says}`;
     if (w.verdict === "wrong") f.state = "disproved"; else f.level = w.verdict;
     if (w.verdict === "minor") f.state = "noted";
@@ -123,7 +124,7 @@ const LEVEL: Record<PlannerFindingLevel, string> = { blocker: "Blocker", bug: "B
 export const findingSays = (f: PlannerFinding): string => [
   `${f.id} [${f.level}${f.caseOf ? `, case of ${f.caseOf}` : ""}] ${f.where ? `${f.where}: ` : ""}${f.what}`,
   ...(f.check ? [`How to check: ${f.check}`] : []),
-  ...(f.says ? [`${f.state === "open" ? "Still open" : "Last word"}: ${f.says}`] : []),
+  ...(f.says ? [`Last word: ${f.says}`] : []),
 ].join("\n");
 
 function became(f: PlannerFinding, r: Round): string {

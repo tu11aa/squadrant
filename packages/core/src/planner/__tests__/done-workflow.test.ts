@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import type { PrFacts } from "../finish-check.js";
+import type { FoundSaid, RoundSaid } from "../rounds.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
 import { statusText, taskText } from "../status-text.js";
 import { crewRecord, OP, WED } from "./helpers.js";
@@ -553,33 +554,164 @@ describe("the steps before review", () => {
     await x.report();
     await x.until(() => x.s.calls.some((c) => c.startsWith("resume t1") && c.includes("4th failure in a row")));
   });
+  const said = (s: Partial<RoundSaid> = {}): RoundSaid => ({ by: "claude opus", card: "c1", notes: "", earlier: [], found: [], ...s });
+  const bug = (what: string, more: Partial<FoundSaid> = {}): FoundSaid => ({ level: "bug", where: "f:1", what, ...more });
   /** A review that prints what the test wrote into ../answer, and passes when ../green is there. */
   const REVIEWED = (more = "    review: true\n") => `pre-done:\n  - name: Review\n${more}    run: cat ../answer; test -f ../green\n`;
   const answer = (x: ReturnType<typeof setup>, kept: unknown, rest: string) => writeFileSync(join(x.dir, "answer"), `${kept ? `${JSON.stringify({ taskReview: kept })}\n` : ""}${rest}\n`);
   it("the card keeps what a completed review left, with the commit it read, and one that was not made changes nothing (t65)", async () => {
     const x = setup(REVIEWED()); const wt = await x.work();
     const first = x.git(wt, "rev-parse", "HEAD");
-    answer(x, { card: "c1", findings: ["f:1: wrong"], notes: "f is all" }, "- f:1: wrong\nReview failed, 1 finding. Most serious: f:1: wrong");
-    await x.report(); await x.sentBack("t1", 1);
-    expect(x.card().lastReview).toMatchObject({ sha: first, card: "c1", findings: ["f:1: wrong"], notes: "f is all" });
-    expect(x.card().fixing!.reason).toBe("exit 1: - f:1: wrong / Review failed, 1 finding. Most serious: f:1: wrong");
+    answer(x, said({ found: [bug("wrong")], notes: "f is all" }), "- f:1: wrong\nReview failed.");
+    await x.report(); await x.sentBack("t1", 0);
+    expect(x.card().lastReview).toMatchObject({ sha: first, card: "c1", notes: "f is all" });
+    expect(x.card().fixing!.reason).toBe("1 bug open. F1 f:1: wrong");
     writeFileSync(join(wt, "f"), "fixed"); x.git(wt, "commit", "-qam", "fix");
     answer(x, undefined, "The review was not made: no agent.");
-    await x.report(); await x.sentBack("t1", 2);
+    await x.report(); await x.sentBack("t1", 1);
     expect(x.card().lastReview).toMatchObject({ sha: first });
     answer(x, { card: 5, findings: "none" }, "odd");
-    await x.report(); await x.sentBack("t1", 3);
+    await x.report(); await x.sentBack("t1", 2);
     expect(x.card().lastReview).toMatchObject({ sha: first });
-    answer(x, { card: "c1", findings: [], notes: "f is fixed" }, "Review passed"); touch(x, "green");
+    answer(x, said({ earlier: [{ id: "F1", state: "fixed" }], notes: "f is fixed" }), "Review passed"); touch(x, "green");
     await x.report(); await x.until(() => x.card().waiting?.kind === "finished");
-    expect(x.card().lastReview).toMatchObject({ sha: x.git(wt, "rev-parse", "HEAD"), findings: [], notes: "f is fixed" });
-    expect(taskText(x.card(), x.w.planner.board(), [])).toContain(`Reviewed up to commit ${x.git(wt, "rev-parse", "HEAD").slice(0, 8)}: nothing found`);
+    expect(x.card().lastReview).toMatchObject({ sha: x.git(wt, "rev-parse", "HEAD"), notes: "f is fixed" });
+    expect(taskText(x.card(), x.w.planner.board(), [])).toContain(`Reviewed up to commit ${x.git(wt, "rev-parse", "HEAD").slice(0, 8)}, 2 reviews: 0 open, 1 fixed`);
   });
   it("only the step that is the review can leave one (t65)", async () => {
     const x = setup(REVIEWED("")); await x.work();
-    answer(x, { card: "c1", findings: [], notes: "" }, "ok"); touch(x, "green");
+    answer(x, said(), "ok"); touch(x, "green");
     await x.report(); await x.until(() => x.card().waiting?.kind === "finished");
     expect(x.card().lastReview).toBeUndefined();
+  });
+  // ── t86: three levels, tries for each finding, five rounds ──
+  /** The played review, and then a step that says that the work went on. */
+  const ROUNDS = `pre-done:\n  - name: Review\n    review: true\n    run: cat ../answer; exit $(cat ../code)\n  - name: Push\n    run: echo push >> ../pushed\n`;
+  /** What the next review says; it fails when it has something to solve, as the real one does. */
+  const plays = (x: ReturnType<typeof setup>, s: Partial<RoundSaid>, code = +(!!s.found?.some((f) => f.level !== "minor") || !!s.earlier?.some((e) => e.state === "open"))) => { answer(x, said(s), "words"); writeFileSync(join(x.dir, "code"), `${code}`); };
+  const still = (...ids: string[]) => ids.map((id) => ({ id, state: "open" as const, says: "still there" }));
+  /** Report finished and wait until the round led to something. */
+  const round = async (x: ReturnType<typeof setup>, s: Partial<RoundSaid>) => { plays(x, s); const n = (x.card().rounds?.n ?? 0) + 1; await x.report(); await x.until(() => x.card().rounds?.n === n && (!!x.card().waiting || (!!x.card().fixing && !x.card().finishing))); };
+  it("a round with only minor findings goes on, and has them in its file (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    await round(x, { found: [bug("a name", { level: "minor" })] });
+    expect(x.card()).toMatchObject({ waiting: { kind: "finished" }, finished: { reviewed: true } });
+    expect(read(x, "pushed")).toBe("push\n");
+    expect(x.card().files).toEqual([expect.objectContaining({ path: join(x.dir, "docs/alpha/tasks/t1/review-1.md"), title: "Review 1" })]);
+    expect(read(x, "docs/alpha/tasks/t1/review-1.md")).toContain("a name");
+    expect(x.events()).toContain("workflow.step: Review 1: 1 minor");
+    expect(toldOf(x, "found something to solve")).toEqual([]);
+  });
+  it("the session gets the open findings whole and nothing else, and no failure is counted (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    const long = `loses rows ${"x".repeat(3000)} END`;
+    await round(x, { found: [bug(long, { level: "blocker", check: "run it twice" }), bug("a name", { level: "minor" })] });
+    expect(x.card()).toMatchObject({ column: "progress", fixing: { phase: "pre", step: "Review", n: 0, review: true } });
+    await x.until(() => toldOf(x, "found something to solve").length > 0);
+    const told = toldOf(x, "found something to solve")[0];
+    for (const s of [long, "run it twice", "review-1.md", "review 1 of at most 5", "3 tries for each finding", "report finished again"]) expect(told).toContain(s);
+    expect(told).not.toMatch(/a name|failure \d/);
+    expect(read(x, "docs/alpha/tasks/t1/review-1.md")).toContain(long);
+    expect(x.events().at(-1)).toBeDefined();
+    expect(x.events()).toContain('workflow.sent-back: Review 1: 1 blocker sent back, 1 minor. captain "t1" was told');
+    expect(statusText(x.w.planner.board())).toContain("solves what review 1 of at most 5 found: F1 (blocker, try 1 of 3)");
+    expect(x.s.operator).toEqual([]);
+  });
+  it("a bug that three tries did not solve gets a card of its own, and the work goes on to the next step (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    await x.act({ type: "goal.create", text: "Be quick", horizon: "week" }); await x.act({ type: "task.link", id: "t1", goal: "g1" });
+    await x.act({ type: "task.create", title: "Other work on src/slow.ts" });
+    await round(x, { found: [bug("it is slow\nwith many rows", { where: "src/slow.ts:3", check: "time it" })] });
+    for (let i = 0; i < 2; i++) await round(x, { earlier: still("F1") });
+    expect(x.card("t3")).toBeUndefined();
+    await round(x, { earlier: still("F1") });
+    expect(x.card().waiting?.kind).toBe("finished"); expect(read(x, "pushed")).toBe("push\n");
+    const c = x.card("t3");
+    expect(c).toMatchObject({ title: "Follow-up of t1: it is slow", stage: "backlog", followUp: { of: "t1", goal: "g1" }, related: ["t1"], createdBy: { role: "daemon" } });
+    expect(c.goal).toBeUndefined();
+    for (const s of ["with many rows", "src/slow.ts:3", "How to check: time it", "still there", "tried 3 times", "review-4.md", 'goal g1 "Be quick"', '- t2 "Other work on src/slow.ts"']) expect(c.text).toContain(s);
+    expect(x.card().related).toEqual(["t3"]);
+    expect(x.card().rounds!.findings[0]).toMatchObject({ state: "follow-up", card: "t3", tries: 3 });
+    expect(x.events()).toContain("workflow.step: Review 4: 1 follow-up (t3)");
+    expect(read(x, "docs/alpha/tasks/t1/review-4.md")).toContain("card t3");
+    expect(taskText(x.card(), x.w.planner.board(), [])).toContain("F1 bug, follow-up t3: src/slow.ts:3: it is slow");
+    expect(x.s.calls.some((q) => q.includes("t3"))).toBe(false); // nobody has to do anything about it now
+  });
+  it("other places of one finding share its card while nobody started it (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    await round(x, { found: [bug("swallowed")] });
+    await round(x, { earlier: still("F1"), found: [bug("there too", { caseOf: "F1", where: "g:2" })] });
+    expect(x.card("t2").title).toBe("Follow-up of t1: there too");
+    await round(x, { earlier: [{ id: "F1", state: "fixed" }], found: [bug("and there", { caseOf: "F2", where: "h:3" })] });
+    expect(x.card("t3")).toBeUndefined(); expect(x.card("t2").text).toMatch(/g:2[^]*---[^]*h:3/);
+    expect(x.card().waiting?.kind).toBe("finished");
+    await x.act({ type: "task.start", id: "t2", as: "crew" });
+    await x.act({ type: "task.redo", id: "t1" });
+    await round(x, { found: [bug("one more", { caseOf: "F1" })] });
+    expect(x.card("t3").title).toBe("Follow-up of t1: one more");
+  });
+  it("a blocker that three tries did not solve stops the card: it waits, says why and cannot be done (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    await round(x, { found: [bug("loses rows", { level: "blocker" })] });
+    for (let i = 0; i < 3; i++) await round(x, { earlier: still("F1") });
+    expect(x.card()).toMatchObject({ column: "waiting", waiting: { kind: "workflow", text: "Review: 1 blocker open after 3 tries. F1 f:1: loses rows" }, finishing: { steps: [{ state: "failed", blockers: ["F1"] }, { state: "waiting" }] } });
+    expect(existsSync(join(x.dir, "pushed"))).toBe(false); expect(x.card("t2")).toBeUndefined();
+    await expect(x.act({ type: "task.done", id: "t1" })).rejects.toThrow("did not pass");
+    await x.until(() => toldOf(x, "Change no code").length > 0);
+    for (const s of ["F1 is a blocker that the work must not be merged with", "loses rows", "still there", "let this finding pass", "review-4.md"]) expect(toldOf(x, "Change no code")[0]).toContain(s);
+    await x.tick();
+    expect(x.s.operator.at(-1)).toContain("Say in its tab: fix it, let this finding pass, or stop");
+    expect(x.events().some((e) => e.startsWith("workflow.failed: Review 4: 1 blocker still open after 3 tries"))).toBe(true);
+  });
+  it("after the operator's answer at a blocker the tries begin again, and what they let stand passes (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    await round(x, { found: [bug("loses rows", { level: "blocker" })] });
+    await round(x, { earlier: [{ id: "F1", state: "allowed", says: "the card says so" }] }); // the session wrote it itself
+    expect(x.card().rounds!.findings[0]).toMatchObject({ state: "open", tries: 2, says: expect.stringContaining("only the operator") });
+    for (let i = 0; i < 2; i++) await round(x, { earlier: still("F1") });
+    await more(x, "let it pass");
+    await x.act({ type: "task.edit", id: "t1", text: "F1 stays, the operator decided it" }, x.cap());
+    plays(x, { earlier: [{ id: "F1", state: "allowed", says: "the card says so" }] });
+    await x.report(); await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.card().rounds).toMatchObject({ n: 5, loop: 0, findings: [{ state: "allowed" }] });
+    expect(read(x, "pushed")).toBe("push\n");
+  });
+  it.each([["bug", "goes on"], ["blocker", "waits"]] as const)("a card stops after five reviews: with a new %s each time it %s (t86)", async (level, _what) => {
+    const x = setup(ROUNDS); await x.work();
+    for (let i = 0; i < 5; i++) {
+      expect(x.card().waiting).toBeUndefined();
+      await round(x, { earlier: i ? [{ id: `F${i}`, state: "fixed" }] : [], found: [bug(`new ${i}`, { level })] });
+    }
+    expect(x.card().rounds!.n).toBe(5);
+    expect(x.card().waiting?.kind).toBe(level === "bug" ? "finished" : "workflow");
+    expect(x.card("t2")?.title).toBe(level === "bug" ? "Follow-up of t1: new 4" : undefined);
+  }, 15_000);
+  it("a round does not touch the count of the steps that failed, and they do not touch its tries (t86)", async () => {
+    const x = setup(ROUNDS.replace("run: echo push >> ../pushed", "run: test -f ../green")); await x.work();
+    plays(x, {}); await x.report(); await x.sentBack("t1", 1);
+    await round(x, { found: [bug("wrong")] });
+    expect(x.card().fixing).toMatchObject({ n: 1, review: true });
+    plays(x, { earlier: [{ id: "F1", state: "fixed" }] }); await x.report(); await x.sentBack("t1", 2);
+    expect(x.card().fixing!.review).toBeUndefined();
+    touch(x, "green");
+    await x.report(); await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.card()).toMatchObject({ rounds: { loop: 0 } }); expect(x.card().fixing).toBeUndefined();
+  });
+  it("a command that failed although its review left nothing to solve failed at something else (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    plays(x, { found: [bug("a name", { level: "minor" })] }, 3);
+    await x.report(); await x.sentBack("t1", 1);
+    expect(x.card().fixing!.reason).toMatch(/^exit 3/); expect(x.card().rounds!.n).toBe(1);
+  });
+  it("a card that was in a loop before has its old findings as open bugs (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    const file = join(x.dir, "state/_planner/alpha/tasks/t1.json");
+    const t = JSON.parse(readFileSync(file, "utf-8"));
+    writeFileSync(file, JSON.stringify({ ...t, lastReview: { sha: "a", at: 1, card: "c", notes: "", findings: ["f:1: wrong"] }, fixing: { phase: "pre", step: "Review", reason: "x", at: 1, n: 1 } }));
+    x.w.planner = x.make();
+    plays(x, { earlier: still("F1") }); await x.report(); await x.until(() => x.card().rounds?.n === 2 && !!x.card().fixing);
+    expect(x.card().rounds).toMatchObject({ n: 2, findings: [{ id: "F1", level: "bug", tries: 2, state: "open" }] });
+    expect(x.card().fixing).toMatchObject({ n: 1, review: true });
   });
   it("after the operator's answer the count starts again; without one every later failure is told too (t65)", async () => {
     const x = setup(PRE); await x.work(); await x.report(); await x.stuck();
