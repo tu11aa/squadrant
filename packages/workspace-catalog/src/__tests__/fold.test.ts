@@ -9,6 +9,7 @@ import { renderPage } from "../page.js";
 import { PAGE_SCRIPT } from "../page-client.js";
 import { createWorkspacePanel } from "../panel.js";
 import { scan } from "../scan.js";
+import { newDocuments } from "../turn.js";
 import { world, type World } from "./helpers.js";
 
 let w: World;
@@ -32,6 +33,56 @@ it("a folder moved into the home of its kind is listed once; the files' entries 
   const events = w.ctx.store.events().length;
   scan(w.ctx);
   expect(w.ctx.store.events()).toHaveLength(events);
+});
+
+it("a folder moved by hand into the home of its kind keeps its files' titles", () => {
+  const child = addItem(w.ctx, w.put("alpha/artifacts/odd/a.md"), { kind: "spec", title: "Alpha spec", meta: { pr: "12" } });
+  const unsorted = addItem(w.ctx, w.put("alpha/artifacts/odd/b.md"), { title: "Beta spec", proposeKind: "cv" });
+  fs.mkdirSync(path.join(w.ws, "alpha/artifacts/reports"), { recursive: true });
+  fs.renameSync(path.join(w.ws, "alpha/artifacts/odd"), path.join(w.ws, "alpha/artifacts/reports/odd"));
+  expect(scan(w.ctx)).toMatchObject({ created: 1, moved: 2, missing: 0 });
+  expect(listed()).toEqual(["alpha/artifacts/reports/odd"]);
+  const folder = live()[0];
+  for (const [title, file, id] of [["Alpha spec", "a.md", child.id], ["Beta spec", "b.md", unsorted.id]]) {
+    const r = findItems(w.ctx, [title]);
+    expect(r.items.map((i) => i.id), title).toEqual([folder.id]);
+    expect(r.inner[folder.id]).toEqual([file]);
+    expect(showItem(w.ctx, id).events.at(-1)!.detail).toMatchObject({ into: folder.id });
+  }
+  expect(findItems(w.ctx, ["alpha/artifacts/odd/a.md"]).items.map((i) => i.id)).toEqual([folder.id]);
+  const events = w.ctx.store.events().length;
+  scan(w.ctx);
+  expect(w.ctx.store.events()).toHaveLength(events);
+});
+
+it.each([
+  ["workspace add", (to: string) => { addItem(w.ctx, to); }],
+  ["a Write into it", (to: string) => { addItem(w.ctx, path.join(to, "a.md"), { meta: { session: "s1" } }); }],
+  ["the turn-end check", () => { newDocuments(w.ctx, 0, "s1", () => true); }],
+])("a folder moved by hand keeps its files' titles when %s listed it before the scan", (_name, list) => {
+  addItem(w.ctx, w.put("alpha/artifacts/odd/a.md"), { kind: "spec", title: "Alpha spec" });
+  const to = path.join(w.ws, "alpha/artifacts/reports/odd");
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.renameSync(path.join(w.ws, "alpha/artifacts/odd"), to);
+  list(to);
+  const n = { created: 0, moved: 1, missing: 0 };
+  expect(scan(w.ctx, { dryRun: true })).toMatchObject(n);
+  expect(scan(w.ctx)).toMatchObject(n);
+  expect(listed()).toEqual(["alpha/artifacts/reports/odd"]);
+  const r = findItems(w.ctx, ["Alpha spec"]);
+  expect(r.items.map((i) => i.id)).toEqual([live()[0].id]);
+  expect(r.inner[live()[0].id]).toEqual(["a.md"]);
+});
+
+it("a file that stays listed inside a swept folder moves with it, and content found twice moves nowhere", () => {
+  const kept = addItem(w.ctx, w.put("alpha/artifacts/odd/a.md", "one"), { kind: "spec", title: "Kept" });
+  const twice = addItem(w.ctx, w.put("alpha/artifacts/odd/b.md", "two"), { kind: "spec", title: "Twice" });
+  w.put("alpha/artifacts/odd/c.md", "two");
+  fs.mkdirSync(path.join(w.ws, "alpha/artifacts/tmp"), { recursive: true });
+  fs.renameSync(path.join(w.ws, "alpha/artifacts/odd"), path.join(w.ws, "alpha/artifacts/tmp/odd"));
+  expect(scan(w.ctx)).toMatchObject({ moved: 1, missing: 1 });
+  expect(w.ctx.store.get(kept.id)).toMatchObject({ status: "current", missing: false, location: path.join(w.ws, "alpha/artifacts/tmp/odd/a.md") });
+  expect(w.ctx.store.get(twice.id)).toMatchObject({ missing: true });
 });
 
 it("old paths, and the path of a file inside, still find the folder", () => {
