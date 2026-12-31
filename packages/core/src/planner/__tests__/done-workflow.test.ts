@@ -10,6 +10,7 @@ import type { PrFacts } from "../finish-check.js";
 import type { FoundSaid, RoundSaid } from "../rounds.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
 import { statusText, taskText } from "../status-text.js";
+import { applyKeptReports, keepCrewReport } from "../../crew-signal.js";
 import { crewRecord, OP, WED } from "./helpers.js";
 
 /** A daemon's planner on a real repo with a worktree per task; steps are real commands. Only sessions and GitHub are played. */
@@ -96,6 +97,76 @@ describe("a finished report", () => {
     x.w.planner.onCrewEvent(x.s.crews.c1, { type: "task.review", id: "c1", message: "ready" });
     expect(x.card()).toMatchObject({ column: "waiting", finished: { note: "ready", check: { noLiveCheck: "why" } } });
     expect(await x.w.planner.checkCrew("alpha", "nobody", {})).toEqual({ checked: false });
+  });
+});
+
+/** A crew signalled while the daemon was down; the kept file is applied at boot, as the daemon does it. */
+describe("a crew's signal that was kept", () => {
+  async function kept(signal: "done" | "review", claim: object, state: TaskRecord["state"] = "working") {
+    const x = setup(HANG); const wt = await x.work();
+    x.w.planner.holder("alpha", "t1", { role: "crew", name: "t1", crewTaskId: "c1", agent: "claude", cwd: wt });
+    x.s.crews.c1 = crewRecord("c1", state);
+    x.s.activity["crew:c1"] = "idle";
+    const root = join(x.dir, "state");
+    keepCrewReport(root, { project: "alpha", at: x.s.now, taskId: "c1", signal, message: "built", ...claim });
+    const log: string[] = [];
+    const apply = () => {
+      x.w.planner.boot();
+      return applyKeptReports(root, (async (req: { kind: string; event?: { type: string } }) => {
+        if (req.kind === "event") { x.s.crews.c1 = { ...x.s.crews.c1, state: signal }; x.w.planner.onCrewEvent(x.s.crews.c1, req.event as never, x.s.now); }
+        return x.s.crews.c1;
+      }) as never, x.w.planner.checkKept, (m) => log.push(m));
+    };
+    return { x, wt, apply, log };
+  }
+  const redo = (x: ReturnType<typeof setup>) => x.card().messages.filter((m) => m.kind === "redo");
+
+  it("does not finish the card when something is missing, and the crew hears what", async () => {
+    for (const signal of ["done", "review"] as const) {
+      const { x, wt, apply, log } = await kept(signal, { noLiveCheck: "a test" });
+      writeFileSync(join(wt, "new"), "x");
+      await apply();
+      expect(x.card().finished).toBeUndefined();
+      expect(x.card().column).toBe("progress");
+      expect(x.s.crews.c1.state).toBe("working");
+      expect(x.card().gate?.text).toMatch(/not committed/);
+      expect(redo(x)).toMatchObject([{ from: "daemon", text: expect.stringMatching(/not committed[^]*No text for the pull request[^]*signal again/) }]);
+      expect(log).toEqual([expect.stringContaining("not committed")]);
+      await x.until(() => redo(x)[0].state === "delivered");
+      expect(x.s.calls.filter((c) => c.startsWith("deliver t1") && c.includes("not committed"))).toHaveLength(1);
+    }
+  });
+  it("counts with its check when everything is there", async () => {
+    const text = join(mkdtempSync(join(tmpdir(), "kept-pr-")), "pr.md");
+    writeFileSync(text, "fix: it\n\nWhy.\n");
+    const { x, wt, apply } = await kept("done", { noLiveCheck: "a test", prText: text });
+    await apply();
+    expect(x.card()).toMatchObject({ column: "waiting", finished: { note: "built", check: { code: true, cwd: wt, noLiveCheck: "a test" } } });
+    expect(redo(x)).toEqual([]);
+  });
+  it("opens the closed session of a crew whose signal is refused, with what is missing", async () => {
+    const { x, apply } = await kept("done", {});
+    x.s.activity["crew:c1"] = "ended";
+    await apply();
+    await x.until(() => x.s.calls.some((c) => c.startsWith("resume t1") && c.includes("No live check")));
+    expect(x.card().finished).toBeUndefined();
+  });
+  it("does not open the session of a card that was put aside; the message waits on the card", async () => {
+    const { x, apply } = await kept("done", {});
+    x.s.activity["crew:c1"] = "ended";
+    await x.act({ type: "task.move", id: "t1", to: "backlog" });
+    await apply();
+    await x.tick(); await x.tick();
+    expect(redo(x)).toHaveLength(1);
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toEqual([]);
+  });
+  it("leaves a crew alone whose own record has ended: its signal is refused for that", async () => {
+    const { x, apply, log } = await kept("done", {}, "cancelled");
+    await apply();
+    expect(redo(x)).toEqual([]);
+    expect(x.card().gate).toBeUndefined();
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toEqual([]);
+    expect(log).toEqual([expect.stringContaining("already terminal")]);
   });
 });
 

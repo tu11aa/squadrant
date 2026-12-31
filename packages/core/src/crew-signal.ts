@@ -133,7 +133,8 @@ export function logSignalCitations(
 // ── a report that finds no daemon ────────────────────────────────────────────
 // Kept on disk until the daemon applies it, one file each, read in the order they were made.
 
-export interface KeptReport {
+/** With what the crew said about its work, for the local gate. */
+export interface KeptReport extends PlannerClaim {
   project: string;
   at: number;
   taskId: string;
@@ -165,10 +166,16 @@ export function keepCrewReport(root: string, report: KeptReport): void {
   writeFileAtomicSync(join(keptDir(root), `${report.at}-${process.pid}-${String(keptN++).padStart(4, "0")}.json`), JSON.stringify(report));
 }
 
+/** Is a report still waiting to be applied, or being looked at right now? */
+export const keptReportsWait = (root: string): boolean => readKept(root).length > 0;
+
 let applying: Promise<void> | undefined;
 
-/** The daemon applies what was kept, oldest first. A signal goes through the same checks as a live one. */
-export function applyKeptReports(root: string, handle: (req: never) => Promise<unknown>, log: (m: string) => void): Promise<void> | undefined {
+/**
+ * The daemon applies what was kept, oldest first. A signal goes through the same checks as a live one: `check` looks at
+ * the work of a done or review before it counts, and throws what is missing. Its file stays until that is over.
+ */
+export function applyKeptReports(root: string, handle: (req: never) => Promise<unknown>, check: (report: KeptReport) => Promise<void>, log: (m: string) => void): Promise<void> | undefined {
   const call = handle as (req: unknown) => Promise<unknown>;
   if (applying) return applying;
   const kept = readKept(root);
@@ -177,6 +184,7 @@ export function applyKeptReports(root: string, handle: (req: never) => Promise<u
     for (const { file, report } of kept) {
       try {
         const { at, signal, ...o } = report;
+        if (signal === "done" || signal === "review") await check(report);
         await runCrewSignal(signal, { ...o, idempotencyKey: o.idempotencyKey ?? basename(file), writeResult: defaultWriteResult }, {
           call: (req) => call((req as { kind: string }).kind === "event" ? { ...(req as object), at } : req),
         });
@@ -198,7 +206,7 @@ export async function runCrewSignal(
     project?: string;
     writeResult?: (id: string, payload: string) => string;
     idempotencyKey?: string;
-  },
+  } & PlannerClaim,
   deps: { call: (req: unknown) => Promise<unknown> },
 ): Promise<"kept" | void> {
   const taskId = o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID;
@@ -225,8 +233,8 @@ export async function runCrewSignal(
   // Fall through to the normal emit, which surfaces its own clear error if the
   // id truly doesn't exist.
   const keep = (): "kept" => {
-    const { message, question, error, idempotencyKey } = o;
-    keepCrewReport(stateRoot(), { project, at: Date.now(), taskId, signal, message, question, error, idempotencyKey });
+    const { message, question, error, idempotencyKey, liveCheck, noLiveCheck, prText, worktree } = o;
+    keepCrewReport(stateRoot(), { project, at: Date.now(), taskId, signal, message, question, error, idempotencyKey, liveCheck, noLiveCheck, prText, worktree });
     return "kept";
   };
   let current: TaskRecord | null | undefined;
@@ -349,5 +357,5 @@ export async function performCrewSignal(
   const kept = await runCrewSignal(signal, { ...o, writeResult: defaultWriteResult }, deps);
   logSignalCitations(signal, o);
   return (gate.warn ? `${gate.warn}\n` : "") + signalConfirmation(signal, o.project ?? process.env.SQUADRANT_CREW_PROJECT ?? "", o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID ?? "")
-    + (kept ? ". The daemon is down: kept; it counts once the daemon is back. Don't signal again." : "");
+    + (kept ? ". The daemon is down: kept; it counts once the daemon is back, and you are told if something is missing. Don't signal again." : "");
 }

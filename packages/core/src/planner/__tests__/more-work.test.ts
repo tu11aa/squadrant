@@ -278,6 +278,16 @@ describe("a crew that signalled done", () => {
     expect(x.task()).toMatchObject({ column: "waiting", finished: { note: "footer too" } });
   });
 
+  it("a signal kept while the daemon was down is refused too until the card was edited", async () => {
+    const x = await doneCrew();
+    x.type("also the footer");
+    const signal = { project: "alpha", at: x.s.now, taskId: "crew-t1", signal: "done", message: "footer too" } as const;
+    await expect(x.planner.checkKept(signal)).rejects.toThrow(/also the footer/);
+    expect(x.task().messages.at(-1)).toMatchObject({ kind: "redo", from: "daemon", text: expect.stringContaining("also the footer") });
+    await x.act({ type: "task.edit", id: "t1", title: "Fix header and footer" }, CREW);
+    await x.planner.checkKept(signal);
+  });
+
   it("is asked for its report when it stops without one, and shows as silent after that", async () => {
     const x = await doneCrew();
     x.type("also the footer");

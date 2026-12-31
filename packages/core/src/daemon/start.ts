@@ -296,7 +296,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
 
   // ── Boot recovery ─────────────────────────────────────────────────────────
 
-  const applyKept = () => applyKeptReports(stateRoot, (req) => d.handle(req), log)
+  const applyKept = () => applyKeptReports(stateRoot, (req) => d.handle(req), planner.checkKept, log)
     ?.catch((e: unknown) => log(`applying kept reports failed: ${(e as Error).message}`));
   // #1312: no hook fires when a permission prompt is answered; the session's status does.
   ctx.activity.onAnswered = (s) => {
@@ -575,9 +575,9 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       sweeping = true;
       ctx.lastSweepAt.value = Date.now();
       tickClock(); // detect a wake BEFORE the sweep reads awake time
-      void applyKept(); // one kept just after boot
+      const kept = applyKept(); // one kept just after boot; as at boot, it counts before what its tab looks like now
       observer?.syncSessions(store.listAll().filter((r) => !TERMINAL_STATES.has(r.state)).map((r) => ({ project: r.project, id: r.id })));
-      void d.sweep()
+      void (kept ? kept.then(() => d.sweep()) : d.sweep())
         .catch((e: unknown) => log(`sweep failed: ${(e as Error).message}`))
         .finally(() => { sweeping = false; });
     }, opts.sweepMs);

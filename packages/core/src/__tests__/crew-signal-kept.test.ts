@@ -1,10 +1,10 @@
 // A crew's report that finds no daemon is kept on disk and applied when the daemon is back.
 import { beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskRecord } from "@squadrant/shared";
-import { runCrewSignal, performCrewSignal, applyKeptReports } from "../crew-signal.js";
+import { runCrewSignal, performCrewSignal, applyKeptReports, keptReportsWait, type KeptReport } from "../crew-signal.js";
 import { createDaemon } from "../daemon/reduce.js";
 import { createStore } from "../store.js";
 import { readUndelivered } from "../mailbox.js";
@@ -22,7 +22,8 @@ function daemon(state?: TaskRecord["state"]) {
   store.put(record(state));
   const told: string[] = [];
   const d = createDaemon({ store, now: () => 9_000_000_000_000, notify: ({ message }) => { told.push(message); } });
-  return { store, told, apply: () => applyKeptReports(root, (req) => d.handle(req as never), () => {}) };
+  const log: string[] = [];
+  return { store, told, log, apply: (check: (r: KeptReport) => Promise<void> = async () => {}) => applyKeptReports(root, (req) => d.handle(req as never), check, (m) => log.push(m)) };
 }
 
 beforeEach(() => {
@@ -68,5 +69,39 @@ describe("a signal without a daemon", () => {
 
   it("a daemon that answers with an error is not a missing one", async () => {
     await expect(runCrewSignal("done", { ...who, message: "m" }, { call: async () => { throw new Error("unknown task t1"); } })).rejects.toThrow("unknown task");
+  });
+
+  it("a done or review is looked at before it counts, with what the crew said about its work", async () => {
+    for (const signal of ["done", "review"] as const) {
+      const claim = { liveCheck: "/runs/1", prText: "/drafts/pr.md", worktree: "/wt" };
+      expect(await performCrewSignal(signal, { ...who, message: signal, ...claim }, { call: down })).toContain("you are told if something is missing");
+      const x = daemon();
+      const seen: unknown[] = [];
+      await x.apply(async (r) => { seen.push([r, x.store.get("p", "t1")!.state]); });
+      expect(seen).toEqual([[expect.objectContaining({ project: "p", taskId: "t1", signal, message: signal, ...claim }), "working"]]);
+      expect(x.store.get("p", "t1")!.state).toBe(signal);
+    }
+  });
+
+  it("one that is refused does not count, is not tried again, and does not hold the ones behind it", async () => {
+    await runCrewSignal("done", { ...who, message: "built" }, { call: down });
+    await new Promise((r) => setTimeout(r, 2));
+    await runCrewSignal("blocked", { ...who, question: "which db?" }, { call: down });
+    expect(keptReportsWait(root)).toBe(true);
+    const x = daemon();
+    await x.apply(async () => { throw new Error("No live check."); });
+    expect(x.store.get("p", "t1")).toMatchObject({ state: "blocked", question: "which db?" });
+    expect(x.told.filter((m) => m.includes("DONE"))).toEqual([]);
+    expect(x.log).toEqual([expect.stringContaining("No live check.")]);
+    expect(readdirSync(join(root, "_crew-inbox"))).toEqual([]);
+    expect(keptReportsWait(root)).toBe(false);
+  });
+
+  it("blocked and failed are not looked at", async () => {
+    await runCrewSignal("blocked", { ...who, question: "q" }, { call: down });
+    await runCrewSignal("failed", { ...who, error: "e" }, { call: down });
+    const x = daemon();
+    await x.apply(async () => { throw new Error("must not be asked"); });
+    expect(x.store.get("p", "t1")!.state).toBe("failed");
   });
 });
