@@ -174,6 +174,8 @@ const MODULE_WAIT_MS = 60_000;
 const REOPEN_AGAIN_MS = 5_000;
 const REOPEN_AGAIN = 3;
 /** A message with this reason was dropped only because nobody was there: a start sends it after all. */
+/** How long the daemon may take to note everywhere that a session is gone. */
+const END_NOTED_MS = 60_000;
 const SESSION_CLOSED = "its session is closed; it gets this when it is resumed";
 const KEEP = "Keep the task, the accepted plan and its file, the decisions made, the dead ends and the first step to build.";
 const KEEP_FOR: Record<NonNullable<PlannerOp["for"]>, string> = {
@@ -670,7 +672,17 @@ export function createPlanner(deps: PlannerDeps) {
     if (sessionLight(t) === "starting") return;
     if (!isUp(t)) {
       // #1325: just started, it reads as closed until its hook reports. The pickup step has the time limit.
-      if (step?.state !== "running") internal.settle(t.project, t.id, m.id, "not-delivered", SESSION_CLOSED);
+      if (step?.state === "running") return;
+      if (m.opens && !t.op && t.stage !== "backlog" && !hasEnded(t)) {
+        // After a restart its tab and its process are found gone one after the other, and either ends the crew's record: also one that was opened again in between.
+        const { crew, activity } = factsOf(t);
+        const noted = (!crew || TERMINAL_STATES.has(crew.state)) && (!activity || activity.activity === "ended" || activity.activity === "gone");
+        if (!noted && now - m.at < END_NOTED_MS) return;
+        internal.reopenFor(t.project, t.id);
+        carryOut({ kind: "resume", project: t.project, task: t.id });
+        return;
+      }
+      internal.settle(t.project, t.id, m.id, "not-delivered", SESSION_CLOSED);
       return;
     }
     const k = `${key(t.project, t.id)}/${m.id}`;
@@ -1036,12 +1048,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** A step failed and the task's session was told, to solve it or to explain it: one that is closed is opened for it. */
   function wake(project: string, id: string): void {
     const t = store.get(project, id);
-    if (t?.fixing && (!t.finished || overLimit(t))) openFor(t);
-  }
-  /** A message waits for the session of this card: one that is closed is opened for it. */
-  function openFor(t: PlannerTask): void {
-    const { project, id } = t;
-    if (!t.holder || t.op || isUp(t)) return;
+    if (!t?.fixing || (t.finished && !overLimit(t)) || !t.holder || t.op || isUp(t)) return;
     internal.reopenFor(project, id);
     carryOut({ kind: "resume", project, task: id });
   }
@@ -1568,8 +1575,7 @@ export function createPlanner(deps: PlannerDeps) {
       const t = heldBy(r.project, { crewTaskId: r.taskId });
       if (t) {
         const missing = e instanceof NotFinished ? e.missing.map((m) => `- ${m}`).join("\n") : (e as Error).message;
-        internal.post(t.project, t.id, "redo", "daemon", `You signalled ${r.signal} for ${t.id} while the daemon was down. The local gate has looked at the work now, and the signal does not count yet:\n${missing}\n\nSolve this in your worktree, then signal again.`);
-        if (t.stage !== "backlog") openFor(store.get(t.project, t.id)!); // one that was put aside hears it when it goes on
+        internal.post(t.project, t.id, "redo", "daemon", `You signalled ${r.signal} for ${t.id} while the daemon was down. The local gate has looked at the work now, and the signal does not count yet:\n${missing}\n\nSolve this in your worktree, then signal again.`, { opens: true });
       }
       throw e;
     }

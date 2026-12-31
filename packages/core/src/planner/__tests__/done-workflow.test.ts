@@ -151,6 +151,19 @@ describe("a crew's signal that was kept", () => {
     await x.until(() => x.s.calls.some((c) => c.startsWith("resume t1") && c.includes("No live check")));
     expect(x.card().finished).toBeUndefined();
   });
+  it("opens it only once the daemon has noted the end of the old session", async () => {
+    const { x, apply } = await kept("done", {});
+    await apply(); // just after boot it still reads as open
+    // Its tab is gone, and a moment later its process is found dead. Either one ends the crew's record, also one that was opened again in between.
+    x.s.activity["crew:c1"] = "unknown";
+    x.s.crews.c1 = { ...x.s.crews.c1, state: "cancelled" };
+    await x.tick(); await x.tick();
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toEqual([]);
+    x.s.activity["crew:c1"] = "gone";
+    await x.until(() => x.s.calls.some((c) => c.startsWith("resume t1") && c.includes("No live check")));
+    expect(redo(x)).toMatchObject([{ state: "delivered" }]);
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toHaveLength(1);
+  });
   it("does not open the session of a card that was put aside; the message waits on the card", async () => {
     const { x, apply } = await kept("done", {});
     x.s.activity["crew:c1"] = "ended";
