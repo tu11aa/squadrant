@@ -2,12 +2,13 @@
 // IPC socket server: message router + attach fan-in.
 // All state lives on DaemonContext; callbacks that can't yet be on ctx are
 // passed via ServerHandlers (built once in squadrantd.ts/start.ts).
-import { startServer, encodeFrame } from "../protocol.js";
-import type { AttachFrame, AttachInbound } from "../protocol.js";
+import { startServer } from "../protocol.js";
+import type { AttachFrame } from "../protocol.js";
 import type { ComponentHealth } from "@squadrant/patrol";
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import type { DaemonContext } from "./context.js";
 import { resolveRouterCredentials } from "../router/credentials.js";
+import { createTabInput, type TabInput } from "./tab-input.js";
 import { reloadDaemonConfig } from "./config-reload.js";
 import { parseSubmitTarget, parseSubmitText } from "../plugin-control/submit.js";
 import { parseThreadRef } from "../plugin-control/thread-rpc.js";
@@ -38,6 +39,7 @@ function assertDispatchRecord(r: any): void {
 export function createServer(
   ctx: DaemonContext,
   handlers: ServerHandlers,
+  tabs: TabInput = createTabInput(ctx),
 ) {
   const { store, log, attachConns } = ctx;
   const { buildHealth, gatherSnapshotInputs, cancelPromotionsFor, broadcast } = handlers;
@@ -222,25 +224,10 @@ export function createServer(
       }
     },
     onAttach: (conn, frame) => {
-      let set = attachConns.get(frame.taskId);
-      if (!set) { set = new Set(); attachConns.set(frame.taskId, set); }
-      set.add(conn);
       // A client arriving within the 5s window defuses any pending gate timer.
-      cancelPromotionsFor(frame.taskId);
-      // Immediately ack the attach so the client knows it's live.
-      try { conn.write(encodeFrame({ type: "reattached", taskId: frame.taskId })); } catch { /* harmless: the client is gone already */ }
+      if (tabs.attach(conn, frame.taskId)) cancelPromotionsFor(frame.taskId);
     },
-    onAttachInbound: (_conn, frame) => {
-      const f = frame as AttachInbound;
-      if (f.op === "say")
-        void ctx.codexDriver.say(f.taskId, f.text).catch((e: unknown) => log(`say err: ${e}`));
-      else if (f.op === "steer")
-        void ctx.codexDriver.steer(f.taskId, f.text).catch((e: unknown) => log(`steer err: ${e}`));
-      else if (f.op === "interrupt")
-        void ctx.codexDriver.interrupt(f.taskId).catch((e: unknown) => log(`interrupt err: ${e}`));
-      else if (f.op === "answer")
-        void ctx.codexDriver.answer(f.taskId, f.payload).catch((e: unknown) => log(`answer err: ${e}`));
-    },
+    onAttachInbound: tabs.inbound,
     onAttachClose: (conn) => {
       for (const set of attachConns.values()) set.delete(conn);
     },

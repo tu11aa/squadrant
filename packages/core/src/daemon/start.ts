@@ -4,6 +4,7 @@
 // Concrete driver construction (CodexInteractiveDriver, DaemonCmux, etc.)
 // lives in the host (squadrantd.ts) — this file stays free of those imports.
 import { execFileSync } from "node:child_process";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { forgetRun, PATROL_LABEL } from "@squadrant/patrol";
 import { createPatrolWatch } from "./patrol-watch.js";
@@ -25,6 +26,7 @@ import { openPaneRecords, threadEventHandler } from "../plugin-control/pane-thre
 import { DEFAULT_MAX_THREADS } from "../threads.js";
 import { createGateResolver } from "./gates.js";
 import { createServer } from "./server.js";
+import { createTabInput, STOP_WAIT_MS } from "./tab-input.js";
 import { rotateIfNeeded, mailboxStats, readCursor, readUndelivered, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
 import { createContextAdvisor, boundaryOf } from "../context-suggest.js";
 import { readClaudeContext, contextTokens, meterTask } from "../context-meter.js";
@@ -379,7 +381,13 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
 
   // ── Server + timers ───────────────────────────────────────────────────────
 
-  const server = createServer(ctx, { buildHealth, gatherSnapshotInputs, cancelPromotionsFor, broadcast });
+  const tabs = createTabInput(ctx);
+  const server = createServer(ctx, { buildHealth, gatherSnapshotInputs, cancelPromotionsFor, broadcast }, tabs);
+  const connections = new Set<Socket>();
+  server.on("connection", (conn) => {
+    connections.add(conn);
+    conn.on("close", () => connections.delete(conn));
+  });
   // #535: greppable boot marker — a restart must be diagnosable from the log,
   // never inferred from process START time.
   log(`boot pid=${process.pid} version=${pkgVersion} socket=${ctx.sockPath} stateRoot=${stateRoot}`);
@@ -670,12 +678,19 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       if (rotationTimer) clearInterval(rotationTimer);
       try { ctx.cmuxEventsBridge.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
       try { ctx.telegramBridge?.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
-      try { ctx.codexDriver.stop?.(); } catch { /* harmless: the daemon ends, and this ends with it */ }
       for (const kill of ctx.activeHeadlessKills) kill();
+      // t121: the tabs go before codex. A tab that is still connected would send its lines to an agent that is gone.
+      const lines = tabs.release();
+      if (lines) await lines;
+      try { ctx.codexDriver.stop?.(); } catch { /* harmless: the daemon ends, and this ends with it */ }
       try { await abandonCompacts?.(); } catch (e) { log(`compact notices on stop failed: ${(e as Error).message}`); }
       try { await pluginControl?.close(); } catch { /* harmless: the daemon ends, and this ends with it */ }
       try { await ctx.routerService?.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
-      return new Promise<void>((resolve) => server.close(() => { log(`exit-complete pid=${process.pid}`); resolve(); }));
+      return new Promise<void>((resolve) => {
+        // close() waits for every open connection, and its other end may never hang up.
+        const cut = setTimeout(() => { for (const conn of connections) conn.destroy(); }, STOP_WAIT_MS);
+        server.close(() => { clearTimeout(cut); log(`exit-complete pid=${process.pid}`); resolve(); });
+      });
     },
     tickDelivery: deliveryTick,
     tickProbe: probeTick,

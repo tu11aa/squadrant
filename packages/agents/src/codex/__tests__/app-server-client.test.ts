@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { _parseChunk } from "../app-server-client.js";
 import { AppServerClient } from "../app-server-client.js";
 import { EventEmitter } from "node:events";
@@ -159,6 +159,25 @@ describe("AppServerClient thread lifecycle", () => {
 });
 
 describe("AppServerClient.sendTurn", () => {
+  it("says when codex accepted the turn, before the turn is over (t121)", async () => {
+    const proc = fakeChild();
+    const c = new AppServerClient({ spawn: () => proc });
+    c.start();
+    (c as any)._handshakeDone = true;
+    const started = vi.fn();
+    const turn = c.sendTurn("T1", "hello", started);
+    let over = false;
+    void turn.then(() => { over = true; });
+    const req = JSON.parse((proc.stdin as any)._written.trim().split("\n").pop()!);
+    await new Promise((res) => setImmediate(res));
+    expect(started).not.toHaveBeenCalled();
+    proc.stdout.emit("data", JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { turn: { id: "TURN-1" } } }) + "\n");
+    await new Promise((res) => setImmediate(res));
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(over).toBe(false);
+    proc.stdout.emit("data", JSON.stringify({ jsonrpc: "2.0", method: "turn/completed", params: { threadId: "T1", turn: { id: "TURN-1" } } }) + "\n");
+    await turn;
+  });
   it("resolves when TurnCompleted notification arrives for this turn", async () => {
     const proc = fakeChild();
     const c = new AppServerClient({ spawn: () => proc });

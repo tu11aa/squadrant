@@ -37,15 +37,15 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 ## Producer sites
 
 - `task.started`
-  - packages/agents/src/codex/driver.ts:121
+  - packages/agents/src/codex/driver.ts:123
   - packages/agents/src/headless-launcher.ts:44
   - packages/agents/src/opencode/sse-bridge.ts:146
   - packages/agents/src/opencode/sse-bridge.ts:298
   - packages/core/src/crew-spawn.ts:1286
   - packages/core/src/daemon/reduce.ts:508
   - packages/core/src/daemon/reduce.ts:592
-  - packages/core/src/daemon/start.ts:133
-  - packages/core/src/daemon/start.ts:137
+  - packages/core/src/daemon/start.ts:135
+  - packages/core/src/daemon/start.ts:139
   - packages/core/src/events/to-control-event.ts:48
 - `task.progress`
   - packages/agents/src/headless-launcher.ts:58
@@ -57,7 +57,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/squadrantd.ts:586
   - packages/cli/src/squadrantd.ts:617
   - packages/core/src/daemon/reduce.ts:666
-  - packages/core/src/daemon/start.ts:302
+  - packages/core/src/daemon/start.ts:304
   - packages/core/src/plugin-control/tools.ts:91
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:225
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:260
@@ -84,7 +84,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/shared/src/planner.ts:528
   - packages/web/src/planner/client.ts:160
 - `task.failed`
-  - packages/agents/src/codex/driver.ts:124
+  - packages/agents/src/codex/driver.ts:126
   - packages/agents/src/codex/normalize.ts:78
   - packages/agents/src/headless-launcher.ts:81
   - packages/agents/src/headless-launcher.ts:91
@@ -96,7 +96,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/daemon/reduce.ts:521
   - packages/core/src/daemon/reduce.ts:804
 - `task.session`
-  - packages/agents/src/codex/driver.ts:120
+  - packages/agents/src/codex/driver.ts:122
 - `task.turn.started`
   - packages/agents/src/codex/normalize.ts:34
 - `task.turn.completed`
@@ -107,7 +107,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/squadrantd.ts:584
   - packages/cli/src/squadrantd.ts:615
   - packages/core/src/daemon/reduce.ts:763
-  - packages/core/src/daemon/start.ts:526
+  - packages/core/src/daemon/start.ts:534
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`
@@ -116,16 +116,16 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/codex/normalize.ts:56
   - packages/agents/src/codex/normalize.ts:67
 - `task.input.requested`
-  - packages/agents/src/codex/driver.ts:270
+  - packages/agents/src/codex/driver.ts:283
   - packages/agents/src/interactive/claude.ts:707
   - packages/agents/src/interactive/claude.ts:751
   - packages/core/src/events/to-control-event.ts:37
 - `task.approval.requested`
-  - packages/agents/src/codex/driver.ts:262
+  - packages/agents/src/codex/driver.ts:275
   - packages/agents/src/opencode/sse-bridge.ts:264
   - packages/core/src/events/to-control-event.ts:28
 - `task.reattached`
-  - packages/agents/src/codex/driver.ts:231
+  - packages/agents/src/codex/driver.ts:244
 - `task.reopened`
   - packages/core/src/crew-spawn.ts:1107
   - packages/core/src/crew-spawn.ts:1279
