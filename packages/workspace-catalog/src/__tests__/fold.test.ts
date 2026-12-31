@@ -9,6 +9,7 @@ import { renderPage } from "../page.js";
 import { PAGE_SCRIPT } from "../page-client.js";
 import { createWorkspacePanel } from "../panel.js";
 import { scan } from "../scan.js";
+import { newDocuments } from "../turn.js";
 import { world, type World } from "./helpers.js";
 
 let w: World;
@@ -52,6 +53,25 @@ it("a folder moved by hand into the home of its kind keeps its files' titles", (
   const events = w.ctx.store.events().length;
   scan(w.ctx);
   expect(w.ctx.store.events()).toHaveLength(events);
+});
+
+it.each([
+  ["workspace add", (to: string) => { addItem(w.ctx, to); }],
+  ["a Write into it", (to: string) => { addItem(w.ctx, path.join(to, "a.md"), { meta: { session: "s1" } }); }],
+  ["the turn-end check", () => { newDocuments(w.ctx, 0, "s1", () => true); }],
+])("a folder moved by hand keeps its files' titles when %s listed it before the scan", (_name, list) => {
+  addItem(w.ctx, w.put("alpha/artifacts/odd/a.md"), { kind: "spec", title: "Alpha spec" });
+  const to = path.join(w.ws, "alpha/artifacts/reports/odd");
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.renameSync(path.join(w.ws, "alpha/artifacts/odd"), to);
+  list(to);
+  const n = { created: 0, moved: 1, missing: 0 };
+  expect(scan(w.ctx, { dryRun: true })).toMatchObject(n);
+  expect(scan(w.ctx)).toMatchObject(n);
+  expect(listed()).toEqual(["alpha/artifacts/reports/odd"]);
+  const r = findItems(w.ctx, ["Alpha spec"]);
+  expect(r.items.map((i) => i.id)).toEqual([live()[0].id]);
+  expect(r.inner[live()[0].id]).toEqual(["a.md"]);
 });
 
 it("a file that stays listed inside a swept folder moves with it, and content found twice moves nowhere", () => {

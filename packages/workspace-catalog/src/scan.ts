@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
-import { changedAt, diskSpelling, freshItem, isSkipped, isWhole, locate, rememberInner, rootMode, type Ctx } from "./catalog.js";
+import { changedAt, diskSpelling, freshItem, isSkipped, isWhole, locate, rememberInner, rootMode, unscanned, type Ctx } from "./catalog.js";
 import { fingerprint, listFiles, type Fingerprint } from "./fingerprint.js";
 import { classify, SKIP_NAMES, type Root } from "./kinds.js";
 import { deletesAt } from "./retention.js";
@@ -27,7 +27,12 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
   if (o.dryRun) {
     const store = openStore(":memory:");
     try {
-      store.transaction(() => { for (const i of ctx.store.list()) store.insert(i, ctx.by); });
+      store.transaction(() => {
+        for (const i of ctx.store.list()) {
+          store.insert(i, ctx.by);
+          if (ctx.store.getState(unscanned(i.id))) store.setState(unscanned(i.id), "1");
+        }
+      });
       return scan({ ...ctx, store }, { project: o.project });
     } finally {
       store.close();
@@ -44,6 +49,11 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
     const live = ctx.store.list({ status: ["current", "superseded", "expired"] });
     const byLocation = new Map(live.map((i) => [i.location, i]));
     const fresh = [...seen.values()].filter((s) => !byLocation.has(s.location));
+    // Folders that a hook or `add` listed since the last scan: to this scan they are as new as the fresh ones.
+    const listedSince = [...seen.values()].filter((s) => {
+      const i = byLocation.get(s.location);
+      return i && ctx.store.getState(unscanned(i.id));
+    });
 
     for (const s of seen.values()) {
       let i = byLocation.get(s.location);
@@ -58,7 +68,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
     const mine = (i: Item) => i.mode !== "url" && (o.project === undefined || i.project === o.project) && !seen.has(i.location);
     const gone = live.filter((i) => mine(i) && !unreadable.some((u) => i.location === u || i.location.startsWith(u + path.sep)) && (empty.has(i.location) || !fs.existsSync(i.location)));
     const moved = matchMoves(gone, fresh);
-    const within = matchInside(gone.filter((i) => !moved.has(i)), fresh, byLocation, unreadable);
+    const within = matchInside(gone.filter((i) => !moved.has(i)), [...fresh, ...listedSince], byLocation, unreadable);
     for (const i of gone) {
       const to = moved.get(i) ?? within.get(i);
       if (to) {
@@ -77,6 +87,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
       n.created++;
     }
     for (const s of seen.values()) if (s.fp.inner) rememberInner(ctx.store, ctx.store.byLocation(s.location)!.id, s.fp.inner);
+    for (const s of listedSince) ctx.store.setState(unscanned(byLocation.get(s.location)!.id), "");
 
     dropLeftOut(ctx, live.filter((i) => mine(i) && !gone.includes(i)));
     n.reclassified = unsortGone(ctx) + sortInbox(ctx, seen);
@@ -224,8 +235,8 @@ function matchMoves(gone: Item[], fresh: Seen[]): Map<Item, Seen> {
 type Target = Pick<Seen, "location" | "project" | "mode">;
 
 /**
- * A vanished file whose content is now in exactly one place, inside a folder that is new as one document: the folder was
- * moved by hand. The entry follows its file there, and the folder takes it over as it does any other.
+ * A vanished file whose content is now in exactly one place, inside a folder that no scan has seen
+ * as one document: the folder was moved by hand. The entry follows its file there, and the folder takes it over as it does any other.
  */
 function matchInside(gone: Item[], fresh: Seen[], taken: Map<string, Item>, unreadable: string[]): Map<Item, Target> {
   const wanted = gone.filter((i) => sure(i.hash, i.size));
