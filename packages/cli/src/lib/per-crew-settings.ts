@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { mergeClaudeHooks } from "@squadrant/agents";
+import { mergeClaudeHooks, type CrewHookCmd } from "@squadrant/agents";
+import { reportDamaged } from "@squadrant/shared";
 
 /**
  * Bash permission allowlist for crews running under `--permission-mode
@@ -199,9 +200,13 @@ export function writeRouterSettings(o: {
  */
 export function writePerCrewSettingsLocal(o: {
   projectCwd: string;
-  hookCmd?: string;
+  hookCmd?: CrewHookCmd;
   /** The global hook set is installed (globalClaudeHooksInstalled): write only what it lacks. */
   globalHooks?: boolean;
+  /** Its Read hook sends the alive signal (globalReadHookSignals). */
+  globalReadSignals?: boolean;
+  /** Shell that leaves when the module in the session reports its tools (moduleGuard). */
+  moduleGuard?: string;
 }): string {
   const dir = join(o.projectCwd, ".claude");
   mkdirSync(dir, { recursive: true });
@@ -213,10 +218,11 @@ export function writePerCrewSettingsLocal(o: {
     // found") before parsing the user's existing settings.
     const raw = healStaleCockpitRefs(readFileSync(file, "utf-8"));
     existing = JSON.parse(raw);
-  } catch {
+  } catch (e) {
+    reportDamaged("hooks", file, e);
     // File doesn't exist or isn't valid JSON — start fresh
   }
-  const withHooks = mergeClaudeHooks(existing, o.hookCmd ?? "squadrant crew _hook", { globalHooks: o.globalHooks });
+  const withHooks = mergeClaudeHooks(existing, o.hookCmd ?? "squadrant crew _hook", { globalHooks: o.globalHooks, globalReadSignals: o.globalReadSignals, moduleGuard: o.moduleGuard });
   const merged = mergeCrewPermissions(withHooks);
   writeFileSync(file, JSON.stringify(merged, null, 2));
   return file;
@@ -277,6 +283,7 @@ export function readGlobalOpencodeModel(configPath: string = DEFAULT_GLOBAL_OPEN
     const parsed = JSON.parse(readFileSync(configPath, "utf-8"));
     return typeof parsed.model === "string" ? parsed.model : undefined;
   } catch {
+    // harmless: without a config of its own opencode picks the model
     return undefined;
   }
 }

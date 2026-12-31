@@ -5,7 +5,7 @@
 // Crew-bound delivery (`crew send`, a CLI-side path) asks `holdsCrew` and waits while a compact is
 // queued or running, so a message sent meanwhile lands after the compact, never inside its summary.
 import { loadConfigOrLastGood } from "../daemon-config.js";
-import { TERMINAL_STATES, targetTitles } from "@squadrant/shared";
+import { reportFault, TERMINAL_STATES, targetTitles } from "@squadrant/shared";
 import type { PaneRef, TaskRecord } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
@@ -31,8 +31,8 @@ const COMPACTABLE = new Set(["claude", "opencode"]);
 /** Task states in which the crew is mid-turn or waiting on something — never type over them. */
 const BUSY_STATES = new Set(["submitted", "working", "blocked", "stalled"]);
 
-/** `viaPlugin`: the in-session module owns the compact (it cannot be cancelled). `lapsed`: the hold ran out before the result. */
-interface Hold { until: number; project: string; name: string; viaPlugin?: true; lapsed?: true }
+/** `viaPlugin`: the in-session module owns the compact (it cannot be cancelled). `lapsed`: the hold ran out before the result. `quiet`: squadrant asked for it itself, and the card has it: no notice. */
+interface Hold { until: number; project: string; name: string; viaPlugin?: true; lapsed?: true; quiet?: true }
 
 interface Pending { taskId: string; agent: string; keep: string | undefined; deadline: number; idlePolls: number; moduleIdlePolls: number; unconfirmed: number; draft: DraftStability; lastReason?: string; lastNoteAt?: number }
 
@@ -98,7 +98,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
 
   /** #1125/#1227: one captain mailbox line (best effort; absent notify ⇒ log only). */
   function tell(project: string, text: string): Promise<unknown> {
-    return Promise.resolve(deps.notify?.(project, text)).catch(() => {});
+    return Promise.resolve(deps.notify?.(project, text)).catch((error) => reportFault({ area: "messages", what: "a captain was not told how the compact of a crew went", error, project, first: true }));
   }
 
   /** True when the crew still has a live pane (the same lookup `crew compact` uses). */
@@ -160,7 +160,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     if (!holds.delete(taskId)) return;
     h.lapsed = true;
     log(`crew-compact ${h.project}:${h.name}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`);
-    tell(h.project, `CREW COMPACT UNCONFIRMED [${h.project}:${h.name}] — no finish signal within ${Math.round(holdMs / 60_000)}min; sends to the crew resume now. Check the crew's pane if you need to be sure it compacted.`);
+    if (!h.quiet) tell(h.project, `CREW COMPACT UNCONFIRMED [${h.project}:${h.name}] — no finish signal within ${Math.round(holdMs / 60_000)}min; sends to the crew resume now. Check the crew's pane if you need to be sure it compacted.`);
   }
 
   /** Drop a queued compact and release its send hold; false (and no log) when nothing was queued. */
@@ -190,7 +190,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     const h = holds.get(taskId);
     if (h && holds.delete(taskId)) {
       log(`crew-compact ${h.project}:${h.name}: compact finished — delivery resumed`);
-      tell(h.project, `CREW COMPACT DONE [${h.project}:${h.name}] — the crew is compacted; sends to it resume now.`);
+      if (!h.quiet) tell(h.project, `CREW COMPACT DONE [${h.project}:${h.name}] — the crew is compacted; sends to it resume now.`);
     }
     // #1089: a compact never emits `Stop`, yet other lifecycle sources leave the task `working`, so
     // close the turn here. Only a manual compact we saw start: an auto-compact inside a live turn
@@ -203,6 +203,31 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     if (deps.tasks(begun.project).find((t) => t.id === taskId)?.state !== "working") return;
     log(`crew-compact ${begun.project}: compact turn closed (task ${taskId.slice(0, 8)})`);
     deps.endTurn?.(begun.project, taskId);
+  }
+
+  /**
+   * t86: compact an idle crew now, through the module in its session and never by typing. `crew send` waits meanwhile.
+   * Resolves with the reason when it did not happen; the caller has the record, so nobody else is told.
+   */
+  async function compactNow(project: string, taskId: string, keep: string): Promise<string | undefined> {
+    const task = deps.tasks(project).find((t) => t.id === taskId);
+    if (!task || task.state === "cancelled") return "the crew ended";
+    if (task.operatorHold) return "the operator works in its tab";
+    if (pending.has(taskId) || holds.has(taskId)) return "it is being compacted already";
+    if (!deps.plugin) return "plugin control is off";
+    const hold: Hold = { until: now() + holdMs, project, name: task.name ?? taskId.slice(0, 8), viaPlugin: true, quiet: true };
+    holds.set(taskId, hold);
+    const over = () => { if (holds.get(taskId) === hold) holds.delete(taskId); };
+    try {
+      const offer = await deps.plugin.offer({ role: "crew", taskId }, { verb: "compact", args: { instructions: keep } });
+      if (!offer.picked) { over(); return offer.why === "off" ? "plugin control is off" : "no module answered in its session"; }
+      compactBegin(project, taskId);
+      const r = await offer.result;
+      if (r.status === "done") { compactDone(taskId); return undefined; }
+      compacting.delete(taskId);
+      over();
+      return r.reason ?? r.status;
+    } catch (e) { over(); compacting.delete(taskId); return (e as Error).message; }
   }
 
   /** Say why a queued compact is still waiting, at most once a minute, so a stuck one is diagnosable. */
@@ -349,5 +374,5 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     await Promise.all(lost.map((p) => dropped(`${p.project}:${p.name}`, p.project, "the daemon stopped before it ran")));
   }
 
-  return { request, cancel, abandon, tick, holdsCrew, hasPane, compactBegin, compactDone, pendingCount: () => pending.size };
+  return { request, cancel, compactNow, abandon, tick, holdsCrew, hasPane, compactBegin, compactDone, pendingCount: () => pending.size };
 }

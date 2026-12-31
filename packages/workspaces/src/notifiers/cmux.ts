@@ -22,6 +22,7 @@ export function createCmuxNotifier(_scope: NotifierScope): NotifierDriver {
         execFileSync(resolveCmuxBin(), ["capabilities"], { encoding: "utf-8", stdio: "pipe", timeout: CMUX_TIMEOUT });
         return { installed: true, reachable: true };
       } catch (err) {
+        // harmless: not reachable is an answer of the probe
         const code = (err as { code?: string }).code;
         if (code === "ENOENT") {
           return { installed: false, reachable: false };

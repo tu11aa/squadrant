@@ -27,6 +27,7 @@ guided first run — come back here when you need the details.
   - [Effort Dial (Tokenomics)](#effort-dial-tokenomics)
   - [Crew Lifecycle & Delivery](#crew-lifecycle--delivery)
   - [Telegram (Two-Way, opt-in)](#telegram-two-way-opt-in)
+  - [Tool signals](#tool-signals)
   - [Claude plugin control (#1243)](#claude-plugin-control-1243)
   - [Projection (Cross-Agent Config Sync)](#projection-cross-agent-config-sync)
   - [Storage layout: workspace (#983)](#storage-layout-workspace-983)
@@ -44,6 +45,7 @@ guided first run — come back here when you need the details.
 - [Captain restart](#captain-restart-1137-1179)
 - [Focus is never changed](#focus-is-never-changed)
 - [Context meter & rollover suggestions](#context-meter--rollover-suggestions-1015)
+- [Test slots](#test-slots)
 - [Human review guide](#human-review-guide-1012)
 - [Live-check skill](#live-check-skill-1082)
 - [MCP server (`squadrant mcp`)](#mcp-server-squadrant-mcp-1029)
@@ -65,11 +67,11 @@ guided first run — come back here when you need the details.
 | `squadrant task status` / `show <id>` / `add` / `start` / `done` / … | Task records of a project that runs the commander. `squadrant task --help` lists every verb. |
 | `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `order <id> 't1 t2 > t3'` / `start <id>` / `include` / `go` / `exclude <id>` / `list` / … | Goals of the day, the week and the month, and [the plan of a goal](#the-plan-of-a-goal-1342). |
 | `squadrant crew compact <project> <crew> [--keep <text>] [--cancel]` | Queue a `/compact` for a claude/opencode crew and return immediately; a `crew send` to it waits until the compact is done, from the moment the crew is idle (a busy or blocked crew's sends go through). See [Crew compact](#crew-compact-1051). |
-| `squadrant patrol <on\|off\|status\|list\|show\|report\|run\|ignore\|set>` | Faults of squadrant itself in one list, and the daemon kept running. See [Patrol](#patrol). |
+| `squadrant patrol <on\|off\|status\|list\|show\|report\|run\|ignore\|heal\|same\|set\|back>` | Faults of squadrant itself in one list, healed when that is safe, and the daemon kept running. See [Patrol](#patrol). |
 | `squadrant dev up [--from <dir>] [--project <name>] [--build]` / `dev down` / `dev env` | Live-test a branch build on a throwaway daemon, off launchd. See [Dev daemon](#dev-daemon-squadrant-dev-1046). |
 | `squadrant status` | Show all project status (no Claude needed) |
 | `squadrant standup` | Daily standup summary (zero LLM tokens) |
-| `squadrant update [--check] [--dry-run] [--to <version>\|--develop] [--force]` | Install the latest squadrant with the detected package manager, verify the installed binary, restart the daemon on it, list captains to relaunch. `--develop` builds and installs [the newest develop](#the-newest-develop-without-a-release-1373) instead of a release. Never automatic. See [Update notices and `squadrant update`](#update-notices-and-squadrant-update-1150). |
+| `squadrant update [--check] [--dry-run] [--to <version>\|--develop] [--force]` | Install the latest squadrant with the detected package manager, verify the installed binary, restart the daemon on it, list captains to relaunch. `--develop` builds and installs [the newest develop](#the-newest-develop-without-a-release-1373) instead of a release. A release is never installed automatically; a develop build [updates itself](#this-mac-follows-develop). See [Update notices and `squadrant update`](#update-notices-and-squadrant-update-1150). |
 | `squadrant doctor [-v] [--fix claude-mem]` | Health check — verify dependencies. Also warns about dangling path references (`-v` lists all of them, not just 5 per site); see [Reference sweep](#reference-sweep-998). When the claude-mem plugin is installed it also checks Bun, `~/.claude-mem/claude-mem.db` and the worker's `/api/health` on the host and port from `~/.claude-mem/settings.json` (localhost only; default port 37777). Each miss is a WARN with the last log error and the fix, never a FAIL (#884). `--fix claude-mem` is opt-in: it runs `brew install oven-sh/bun/bun` when Bun is missing and Homebrew exists, otherwise it prints the install command. |
 | `squadrant migrate kb [--dry-run]` | One-shot move to the KB storage layout: spoke exchange to `~/squadrant/workspace/<p>/`, retired hub files and the already-copied legacy `~/.config/squadrant` state to `~/squadrant/archive/<date>/`, plus `knowledge migrate`. Then rewrites references to the moved paths. Never deletes; idempotent. See [Storage layout](#storage-layout-workspace-983). |
 | `squadrant migrate path <from> <to> [--dry-run]` | Move a file or dir you made, with the same merge rules as `migrate kb`, then rewrite references to it. If `<from>` is already gone and `<to>` exists, it only rewrites the references. See [Reference sweep](#reference-sweep-998). |
@@ -111,8 +113,10 @@ guided first run — come back here when you need the details.
 | `squadrant crew list <project>` | List live crews for a project |
 | `squadrant sessions [--json] [--agent <name>] [--project <name>] [--live-only]` | List live agent sessions squadrant can introspect (read-only; [#669](https://github.com/tu11aa/squadrant/issues/669)) |
 | `squadrant whoami [--json]` | Show the agent session calling the command (read-only; [#669](https://github.com/tu11aa/squadrant/issues/669)) |
+| `squadrant live-check page <folder>` | Make the one `review.html` of a live check from its `review.json` ([one page per live check](#one-page-per-live-check)) |
 | `squadrant shutdown [project]` | Graceful shutdown. Closes the project's workspace whether or not it is pinned (unpins first, like `launch --fresh`); a refused close prints cmux's reason |
 | `squadrant effort [max\|balance\|low]` | Get or set the global crew tokenomics dial (no arg prints current) |
+| `squadrant slots [--json]` / `slots set [--mode on\|off] [--slots <n>] [--workers <n>] [--priority <project>=<high\|normal\|low> …]` | What holds a test slot and what waits, and the settings. See [Test slots](#test-slots). |
 | `squadrant gate mode [on\|off\|auto]` | Get or set the permission gate mode `defaults.gate.mode` (no arg prints current + source: env/config/default); no daemon bounce needed ([#854](https://github.com/tu11aa/squadrant/issues/854)) |
 | `squadrant gate status` | Show the effective gate mode/source, resolved engine, classifier model, and whether the engine's credential is present (never the value) |
 | `squadrant retro` | Generate a retro (weekly/sprint summary) from daily logs and git (zero tokens) |
@@ -126,7 +130,7 @@ guided first run — come back here when you need the details.
 
 ## Web dashboard
 
-`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)). The Documents tab ([below](#documents-tab-actions)) and the Planner tab ([the board](#the-board-1269)) have them; Home and System change nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. An open dashboard tab loads the page again by itself after the dashboard was restarted with a newer build, on whichever tab is showing, and comes back to that tab; while anything is open or typed it says "New version" and waits. The id of a build is a hash of the running bundle, sent with every tick; a panel page says that something is open with `window.sqHeld()` and saves what it restores itself in `window.sqKeep()` (the Documents tab keeps its filters, view and groups that way). Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
+`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only requests that can change anything are a panel action (see [Panel actions](#panel-actions)) and `POST /slots`, behind the same checks. The Documents tab ([below](#documents-tab-actions)) and the Planner tab ([the board](#the-board-1269)) have panel actions; in System only the [Test slots](#test-slots) box changes something, and Home changes nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. An open dashboard tab loads the page again by itself after the dashboard was restarted with a newer build, on whichever tab is showing, and comes back to that tab; while anything is open or typed it says "New version" and waits. The id of a build is a hash of the running bundle, sent with every tick; a panel page says that something is open with `window.sqHeld()` and saves what it restores itself in `window.sqKeep()` (the Documents tab keeps its filters, view and groups that way). Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
 
 **Home** shows "Needs you" across panels, your priorities, one card per panel (failing ones first) and a System card. Priorities is a read-only view of `priorities.md` at the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): list items are ranked, headings and other lines are shown as they are. squadrant never creates the file.
 
@@ -160,7 +164,7 @@ A `summary()`, `page()` or `get()` that throws, or has not answered after 3 seco
 
 ### Panel actions
 
-A panel that changes something implements `act(action, input)` and its page posts `{"action": "...", "input": ...}` to `act`. The answer is JSON `{ ok, message }`; a refused action is `ok: false` with one sentence. `action` and `input` come from the browser, so the panel checks them. Every other non-GET request is 405.
+A panel that changes something implements `act(action, input)` and its page posts `{"action": "...", "input": ...}` to `act`. The answer is JSON `{ ok, message }`; a refused action is `ok: false` with one sentence, plus `open` or `deletes` when the page has to ask the operator first. `mark` stands for what the page shows after a change it does not reload for. `action` and `input` come from the browser, so the panel checks them. Every other non-GET request is 405.
 
 | Refused before `act` runs | Status |
 |---|---|
@@ -198,6 +202,7 @@ Seven internal packages in a one-way dependency DAG. All are private (not publis
 **Build outputs** (`pnpm build` via tsup, all internal packages inlined):
 - `dist/index.js` — CLI bin (`squadrant` command), entry: `packages/cli/src/index.ts`
 - `dist/squadrantd.js` — daemon process, entry: `packages/cli/src/daemon-host.ts`
+- `dist/hook.js` — every Claude hook, one self-contained file, entry: `packages/cli/src/hook.ts` ([Hook file](#hook-file))
 
 See the [architecture diagram](diagrams/2026-08-22-squadrant-architecture.html) for a visual overview (7-package DAG, driver seams, lifecycle sources, control/captain channel).
 
@@ -482,7 +487,27 @@ A per-tick pid floor (`kill(pid,0)`) arbitrates when sources disagree; provenanc
 
 **AFK auto-continue (#616).** Claude Code's AFK mode (`CLAUDE_AFK_TIMEOUT_MS` / `CLAUDE_AFK_COUNTDOWN_MS`) auto-resolves `AskUserQuestion` prompts with a synthetic no-answer after an idle timeout. squadrant never enables this itself; it is opt-in per machine via the [`defaults.claudeEnv`](#config) overlay (#615). Approval-class prompts are guarded by a safe-option-only clause in the captain/crew templates: if a question resolves without a human answer, treat it as *not* approval and take only the safe, reversible option (or none). We do not disable AFK outright because it defuses the modal-induced "delivery stuck" precondition of [#590](https://github.com/tu11aa/squadrant/issues/590) — a modal self-clears long before the stuck threshold fires. The real fix for answering while away is remote answer via Telegram ([#486](https://github.com/tu11aa/squadrant/issues/486)).
 
-**Claude crew hooks: one owner per event.** The global `~/.claude/settings.json` set owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`squadrant crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile.
+#### Hook file
+
+A hook runs on every tool call, and loading the whole CLI costs about 120 ms of CPU each time. Every Claude hook therefore runs from `dist/hook.js` (about 30 ms): one file with every npm package in it, no `commander`, at most 850 KB (a test holds it). The command in a settings file is
+
+```
+H='<dist/hook.js>'; [ -e "$H" ] || H=; '<node>' ${H:+"$H"} '<dist/index.js>' hooks|gate claude <sub>
+[ -e '<dist/hook.js>' ] && exec '<node>' '<dist/hook.js>' '<dist/index.js>' crew _hook <event>; squadrant crew _hook <event>
+```
+
+The first is the global set, the second a crew's own entries. Both fall back by themselves, in the shell, when `hook.js` is gone (a swap back to an older build, or a downgrade by hand), so no safety check goes silent before the settings are rewritten:
+
+- **Global (`hooks|gate`):** node runs the CLI alone. The command still ends in `…/dist/index.js' hooks|gate claude <sub>`, so a build from before this file knows the entry as its own and replaces it: no double hooks.
+- **Crew (`crew _hook`):** the bare `squadrant` from `PATH` runs, also when the package moved (pnpm and yarn have the version in the path). An older build finds `squadrant crew _hook <event>` in the command and adds no second entry at a spawn or resume. Where it writes its global set beside an entry from a full per-crew set, one event is reported twice: an extra alive signal, harmless.
+
+`hook.js` hands any other words to that CLI, which answers them as before. A build without a `hook.js` writes neither form: the global command is node and the CLI, a crew's is the bare one. `squadrant hooks …` and `squadrant crew _hook …` keep working. The commands run the same functions both ways (`runClaudeHook`, `runAgentHook`, `runGateHook`, `runCrewHook`).
+
+- **Tool calls.** In a session whose module reports them, a Read, Grep or Glob starts no process of squadrant at all, and Bash and edits start one, for the checks: see [Tool signals](#tool-signals). The rest of this list is what runs without it.
+- **After a Read** a crew then starts one process. The global `PostToolUse` `Read` hook also sends the alive signal, and the crew's own `PostToolUse` entry has the matcher `^(?!Read$)`. With a global set that does not run through `hook.js` the crew's entry keeps the empty matcher and runs after a Read too.
+- **Leftovers.** At its start the daemon removes `crew _hook` handlers from `.claude/settings.local.json` in each registered project's main checkout; everything else in the file stays. It leaves a file it cannot parse, and a checkout for which the daemon still holds a record of a claude crew that was not cancelled: a finished `--shared` crew may keep its session open, and `crew send` continues it without writing its hooks again. Such a checkout is cleaned at the first daemon start after the record is gone (7 days, or 20 newer finished crews of the project). A daemon under an isolated config does not do this.
+
+**Claude crew hooks: one owner per event.** The global `~/.claude/settings.json` set owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile. A `SubagentStop` can follow the turn's `Stop` (Claude Code runs side agents of its own), so it never moves an idle (`awaiting-input`) crew back to `working`; during a turn it counts as a sign of life.
 
 ### Session activity (#1178)
 
@@ -621,7 +646,7 @@ A claude crew's first turn is **not sent** after boot: it is claude's positional
 
 - **Files, stored with the task** in `<stateRoot>/<project>/<taskId>/` (the per-task dir `router-settings.json` also uses), never in the worktree: `brief/brief.md` — the brief verbatim (0600) — and `init.md`, the init prompt: the `📨 captain:<project> → task · taskId: …` header, then the brief inline (a positional brief ≤ `INIT_PROMPT_INLINE_MAX_BYTES` = 1200 bytes) or `Read <…>/brief/brief.md to get your task brief, then execute it.` (every `--task-file` brief, and larger positional ones), then the completion protocol. The 1200-byte cut is for readability only — a launch arg has no paste limit.
 - **Launch:** `claude … --session-id <uuid> … --add-dir=<…>/brief … --messaging-socket-path <sock> "$(cat '<…>/init.md')"`. The pane's shell reads the file, so the typed line stays short and the text arrives byte for byte (no paste, no newline flattening). The session id is generated by squadrant and recorded on the TaskRecord at dispatch (`sessionId`), so the transcript path is known from the start; cmux's claude wrapper skips its own `--session-id` when one is given. `--add-dir=` (the `=` form — `--add-dir <dir>` is variadic and would swallow the prompt) lets the crew read `brief.md` without a permission prompt.
-- **Boot:** claude queues the prompt and submits it once past the folder-trust panel. Spawn watches the pane until claude registers, answering the panel if it shows (a worktree under an already-trusted repo inherits trust and shows none). A crew that never registers and leaves a bare shell is failed as "agent did not start" (#892).
+- **Boot:** claude queues the prompt and submits it once past the folder-trust panel. Spawn watches the pane until claude registers, answering the panel if it shows (a worktree under an already-trusted repo inherits trust and shows none). It knows the panel by its words ("Trust this folder?", "Trust this repository?" and the older ones, `screenShowsTrustPanel` in `packages/core/src/peer-first-turn.ts`); any other question, such as one that also trusts the home folder, is left to a person. It presses one key per look and Enter only once the cursor has left "No, exit", because claude draws the panel twice and the second time puts the cursor back on it. A crew that never registers and leaves a bare shell is failed as "agent did not start" (#892).
 - **Delivery confirmation is unchanged:** the `UserPromptSubmit` hook stamps `firstTurnConfirmedAt` (#466/#472). The daemon's first-turn self-heal resends `init.md` (over the peer channel, then the pane).
 - **Fallback:** if the init files can't be written, spawn uses the previous path (peer socket #917, then pane paste with the 1200-byte spill).
 - **What was asked is kept:** every dispatch (all agents) appends a `task.dispatched` mailbox entry carrying the full brief (`message: null`, so it is never delivered back to the captain); its seq is stamped on the TaskRecord as `briefSeq`, shown as `brief <seq>` in `squadrant crew tasks`, and readable with `squadrant crew msg <project> <seq>`. After mailbox rotation `brief.md` is still on disk.
@@ -664,15 +689,15 @@ $ squadrant crew answer myproj video 1
 ### Crew Lifecycle & Delivery
 
 - **Daemon-direct delivery** — crew turns and handoffs are delivered straight to the cmux surface by the daemon. The old `notify-relay` supervisor was deleted; there is no relay process to keep alive ([#332](https://github.com/tu11aa/squadrant/issues/332)).
-- **Semantic heartbeat** — crews emit a lifecycle signal the captain reads as **CREW IDLE / QUIET / STALLED**, distinguishing "waiting for you" from "wedged" without scraping the pane ([#354](https://github.com/tu11aa/squadrant/issues/354)).
-- **Captain-pane noise tiers (#1017)** — only *actionable* crew events take a captain turn by default: `done`, `review`, `blocked` (with its question), `failed`, `task.turn.failed`, `task.timeout`, `task.overtime`, an idle turn-end addressed to the captain, and the one-shot stall escalation. Plain idle, first-stall and quiet are *informational*: silent in the pane, still visible in `squadrant crew tasks`. See [Captain-pane notification tiers](#captain-pane-notification-tiers-1017).
-- **Blocked crews re-notify** — a `CREW BLOCKED` push is not one-shot. A *different* question arriving while a crew is already blocked fires a fresh notification (an identical repeat stays suppressed — the first question wins, [#174](https://github.com/tu11aa/squadrant/issues/174)), and a crew that stays blocked past ~30 minutes gets exactly one `CREW BLOCKED REMINDER` (explicitly the same question, never a new one), then stays quiet for the rest of that episode ([#857](https://github.com/tu11aa/squadrant/issues/857)). The "already reminded" marker is stored on the task record (`blockedRenudgedFor`), so a daemon restart does not remind again, and a reminder still queued when the task has left `blocked` (answered, cancelled, done, failed) is dropped at delivery instead of arriving tagged `[task now cancelled]` ([#997](https://github.com/tu11aa/squadrant/issues/997)). The original `CREW BLOCKED` stays must-deliver.
+- **Semantic heartbeat** — crews emit a lifecycle signal the captain reads as **CREW IDLE**, without scraping the pane; a tool open for more than 10 minutes marks the crew `stalled` for the board and `crew tasks` ([#354](https://github.com/tu11aa/squadrant/issues/354)). That a crew **hangs** is told by [Patrol](#patrol), not by the daemon's sweep.
+- **Captain-pane noise tiers (#1017)** — only *actionable* crew events take a captain turn by default: `done`, `review`, `blocked` (with its question), `failed`, `task.turn.failed`, `task.timeout`, and an idle turn-end addressed to the captain. A plain idle is *informational*: silent in the pane, still visible in `squadrant crew tasks`. See [Captain-pane notification tiers](#captain-pane-notification-tiers-1017).
+- **Blocked crews re-notify** — a `CREW BLOCKED` push is not one-shot. A *different* question arriving while a crew is already blocked fires a fresh notification (an identical repeat stays suppressed — the first question wins, [#174](https://github.com/tu11aa/squadrant/issues/174)) ([#857](https://github.com/tu11aa/squadrant/issues/857)). A question that stays open for 30 minutes is told by [Patrol](#who-tells-that-a-crew-hangs). The `CREW BLOCKED` stays must-deliver.
 - **`stopped` project status + orphan reap** — when a captain goes away, the daemon reaps its orphaned crews and marks the project `stopped` (intentional shutdown) rather than leaving stale tabs or faulting ([#324](https://github.com/tu11aa/squadrant/issues/324) / [#323](https://github.com/tu11aa/squadrant/issues/323) / [#388](https://github.com/tu11aa/squadrant/pull/388)).
 - **Status: superseded for claude by the control channel.** The semantic heartbeat above still runs, but delivery confirmation for claude crews now comes from an agent receipt (`controlChannel=on`), not pane inference — see [Control/Captain Channel (#667)](#controlcaptain-channel-667).
 
 #### Captain-pane notification tiers (#1017)
 
-Every crew lifecycle event used to become a full captain turn; most (plain idle, stalled, quiet) needed no action but each re-read the whole captain context. The captain pane now uses the **same `CrewTier` model as Telegram**, set per project in `~/.config/squadrant/projects/<name>.json`:
+Every crew lifecycle event used to become a full captain turn; most (a plain idle) needed no action but each re-read the whole captain context. The captain pane now uses the **same `CrewTier` model as Telegram**, set per project in `~/.config/squadrant/projects/<name>.json`:
 
 ```json
 { "captain": { "notify": { "crew": "alert_only" } } }
@@ -682,7 +707,7 @@ Every crew lifecycle event used to become a full captain turn; most (plain idle,
 |---|---|
 | `none` | nothing |
 | `done_only` | `done`, `failed` |
-| `alert_only` *(default)* | everything except informational events: `done`, `failed`, `blocked`, `review`, `approval/input requested`, `task.timeout`, `task.overtime`, `task.turn.failed`, `task.warn`/reminders, an **addressed idle** (below), the **stall escalation** (below) |
+| `alert_only` *(default)* | everything except informational events: `done`, `failed`, `blocked`, `review`, `approval/input requested`, `task.timeout`, `task.turn.failed`, `task.warn`, an **addressed idle** (below) |
 | `all` | everything above **plus** informational events, coalesced into **one `CREW DIGEST` per crew** after a 60 s quiet window (flushed first when an actionable event for that crew arrives; never delivered for a crew that has since finished) |
 
 Informational events always stay in the task record, so `squadrant crew tasks` shows them. Telegram has its own independent tier and is unchanged. Delivery into the pane still goes through the normal mailbox/delivery loop, which defers while the captain is mid-turn.
@@ -694,26 +719,38 @@ Informational events always stay in the task record, so `squadrant crew tasks` s
 - a **later self-resume** turn-end that has text but no captain message in between is a *plain end of turn*: informational, silent by default;
 - a turn-end with **no text** from a provider that has no text source (Codex, OpenCode) keeps today's generic `CREW IDLE … awaiting your reply` (still subject to the #210 debounce). For **Claude**, the text-less lifecycle sources (cmux-store, native-hook) race the Stop hook: the daemon moves the state at once but defers the push for `idleTextGraceMs` (default 3 s) so the hook's text decides (reply / question → delivered with text, plain → silent, in either arrival order, exactly once). If no text arrives, a generic `CREW IDLE` is sent only when a reply is pending (the captain spoke); otherwise it stays silent.
 
-**Stalls fire once.** `CREW STALLED` names the hung tool and how long it has run (e.g. `still running Bash ~11min`) and fires once per stall episode (until the crew's next turn boundary / blocked / terminal state). If the crew is still stalled with no tool result after `stallEscalationMs` (default 30 min, `DaemonDeps`), exactly one `CREW STALLED … ESCALATION` is pushed, which is actionable at the default tier, so a truly hung crew is never invisible. The source only knows the tool *name*, not its command line.
+##### Who tells that a crew hangs
 
-**Stale tool markers are cleared (#961).** The open-tool marker (`pendingTool`) and the armed-Monitor marker (`pendingMonitor`) are dropped on every terminal transition (`done`, `failed`, `cancelled`, session end, and the sweep's own cancels) and on reopen, so a task ended by a signal tool (`crew_signal_done`) does not keep that tool "open". A Monitor marker older than 60 min (the highest `timeout_ms` the Monitor tool accepts) is a watch that has already expired: the watchdog drops it and never reports `CREW STALLED: still running Monitor`. If the marker had vetoed a turn-end, the crew goes to `awaiting-input` (as for a stale tool, #542).
+The daemon's sweep repairs, and tells what a repair did. It sends no alarm: `CREW STALLED`, `CREW QUIET`, `CREW OVERTIME` and `CREW BLOCKED REMINDER` are gone. Finding work that hangs is [Patrol's](#patrol), which looks every 30 minutes, checks the process and the conversation first, and tells once per hang. **With Patrol off nobody tells of a crew that hangs**; the board and `squadrant crew tasks` still show `stalled`.
+
+| What | The sweep | Who hears of it |
+|---|---|---|
+| a tool open for more than 10 minutes, a headless crew without a heartbeat | marks it `stalled`; back to `working` at the next sign of life | Patrol, after an hour without a sign of life |
+| a question open for 30 minutes | nothing | Patrol: the captain (a crew with a card: its captain is asked again, with the crew and the question) |
+| at work past the 8 h ceiling, tab alive | nothing | Patrol, when it shows no sign of life for an hour |
+| a headless crew past the ceiling | stops it | the captain: `CREW TIMEOUT` |
+| the first message never arrived | sends it again | the captain: `CREW FIRST-TURN AUTO-RESENT` or `CREW UNDELIVERED` |
+| the tab is gone | cancels the task | nobody, as nothing is left to do |
+| a crew the operator took over, held for 6 h | nothing | the captain: `CREW HELD-LONG` |
+
+**Stale tool markers are cleared (#961).** The open-tool marker (`pendingTool`) and the armed-Monitor marker (`pendingMonitor`) are dropped on every terminal transition (`done`, `failed`, `cancelled`, session end, and the sweep's own cancels) and on reopen, so a task ended by a signal tool (`crew_signal_done`) does not keep that tool "open". A Monitor marker older than 60 min (the highest `timeout_ms` the Monitor tool accepts) is a watch that has already expired: the watchdog drops it and does not mark the crew stalled. If the marker had vetoed a turn-end, the crew goes to `awaiting-input` (as for a stale tool, #542).
 
 #### Sleep-aware timers, `CREW TIMEOUT` and probe dedup (#1112, P0)
 
 A laptop with the lid shut used to flood the captain and cancel live crews: every budget counted wall-clock time (sleep included), and the pane probe re-alerted on every changed pane tail. Phase P0 of the [status observer design](specs/2026-11-10-status-observer-design.md) fixes the three parts that mattered:
 
 - **The ceiling never cancels a live crew (spec D11).** When a task passes the 8 h ceiling (`defaults.taskTimeoutMs`, awake time), the daemon checks liveness first:
-  - **Interactive, surface alive or unknown** (cmux down): `CREW OVERTIME` (`task.overtime`, notify-only). The task stays as it is, so the crew can still signal done; the captain decides whether to close it. It fires once per working stretch, persisted on the record (`overtimeNotifiedFor`), so a restart does not repeat it.
+  - **Interactive, surface alive or unknown** (cmux down): nothing happens, so the crew can still signal done. Whether it hangs is Patrol's to find.
   - **Interactive, surface provably gone:** cancelled silently (#457, unchanged).
   - **Headless:** cancelled with `CREW TIMEOUT` (unchanged).
-  `CREW TIMEOUT` is sent with the *cancelled* record; before, the delivery loop's stale-record guard (#594b) dropped it. `task.timeout` and `task.overtime` are must-deliver kinds: they pass every captain tier except `none` and bypass the stale-skip after a daemon restart.
+  `CREW TIMEOUT` is sent with the *cancelled* record; before, the delivery loop's stale-record guard (#594b) dropped it. `task.timeout` is a must-deliver kind: it passes every captain tier except `none` and bypasses the stale-skip after a daemon restart.
 - **Probe warnings dedup by error class.** The interactive probe (`interactive-probe.ts`) no longer treats Claude's own progress line (`✻ API error · Retrying in 0s · attempt 1/10`) as an error. A pane-detected error pushes one `CREW WARN` per `(task, class)`, where the class is a coarse regex: `network` (ENOTFOUND, DNS, "check your internet", "went offline"), `sleep` ("went to sleep"), `retrying` (never alerted) or `other`. The memory resets when the crew heartbeats again, so a new failure after recovery warns again. The approval/question → `task.blocked` branch and the error + surface-gone → `task.failed` branch are unchanged. The class strings are Claude-only; other agents' pane errors fall in `other` and behave as before, now deduped.
-- **Budgets count awake time.** The daemon detects a machine suspension on a 5 s heartbeat (and at the start of every sweep): a gap between ticks larger than the interval + 30 s, **confirmed by the OS** (macOS: `sysctl kern.sleeptime kern.waketime` must show a sleep inside the gap, dark wakes included; bounded to 1 s). Where the OS cannot answer (non-macOS, or the call fails) the tick gap alone counts. A gap the OS does not confirm is an event-loop stall and is not a suspension. The last 48 h of suspensions are persisted in `<stateRoot>/status/suspensions.json`; a daemon boot after a gap records the gap too (`sleep` if the OS saw one, else `daemon-down`), so a restart after an overnight sleep cannot fire the ceiling at once. `awakeElapsed(from, to)` (wall time minus the overlap with suspensions) now drives: the task ceiling, `evaluateStall` (tool / Monitor budgets and the headless heartbeat), the stall escalation, `CREW QUIET`, the blocked re-nudge, the first-turn recovery and resend, and the takeover nudge.
+- **Budgets count awake time.** The daemon detects a machine suspension on a 5 s heartbeat (and at the start of every sweep): a gap between ticks larger than the interval + 30 s, **confirmed by the OS** (macOS: `sysctl kern.sleeptime kern.waketime` must show a sleep inside the gap, dark wakes included; bounded to 1 s). Where the OS cannot answer (non-macOS, or the call fails) the tick gap alone counts. A gap the OS does not confirm is an event-loop stall and is not a suspension. The last 48 h of suspensions are persisted in `<stateRoot>/status/suspensions.json`; a daemon boot after a gap records the gap too (`sleep` if the OS saw one, else `daemon-down`), so a restart after an overnight sleep cannot fire the ceiling at once. `awakeElapsed(from, to)` (wall time minus the overlap with suspensions) now drives: the task ceiling, `evaluateStall` (tool / Monitor budgets and the headless heartbeat), the first-turn recovery and resend, and the takeover nudge.
 - **Pause.** For `120 s` after a suspension ends (post-wake grace) those timer-based actions are skipped, because the crew's own heartbeats have not caught up yet. Evidence-based reaps are never paused: `sweep.surface-gone`, `task.session.ended`, and the probe's error + gone → `task.failed`.
 
 #### Status files and `status` config (#1112, P1: status file)
 
-The daemon writes what it observed under `<stateRoot>/status/` (one directory per daemon, so a dev daemon never touches production). It only **records**: no alert is sent, held or changed because of it. Names used below: a *condition* is one yes/no fact about one subject (shaped like a Kubernetes condition); an *incident* is the open→close span of a bad condition.
+The daemon writes what it observed (`status-observer.ts` in `@squadrant/patrol`) under `<stateRoot>/status/` (one directory per daemon, so a dev daemon never touches production). It only **records**: no alert is sent, held or changed because of it. Names used below: a *condition* is one yes/no fact about one subject (shaped like a Kubernetes condition); an *incident* is the open→close span of a bad condition.
 
 | File | What it holds |
 |---|---|
@@ -737,7 +774,7 @@ Conditions (`status` is `True`, `False` or `Unknown`; `lastTransitionTime` moves
 | `status.postWakeGraceMs` | `120000` | Timer-based actions stay paused this long after a suspension ends. |
 | `status.stableAwakeMs` | `300000` | The `machine.Awake` incident closes after this long with no new suspension. |
 
-Not built yet (later phases of the design): inhibition of a shared cause and the notifier, `CREW OVERTIME` instead of cancelling a live crew past the ceiling, open/recovery messages and reminders, the Telegram outbox, the active network probe, provider/account conditions, the `squadrant status` view. Wall-clock budgets of crews on a machine that never sleeps are unchanged.
+Not built yet (later phases of the design): inhibition of a shared cause and the notifier, open/recovery messages and reminders, the Telegram outbox, the active network probe, provider/account conditions, the `squadrant status` view. Wall-clock budgets of crews on a machine that never sleeps are unchanged.
 
 Multi-agent: Claude supplies the turn-end text. Codex (app-server) and OpenCode (control channel) turn-end events currently carry no final-message text, so their idle events keep today's generic `CREW IDLE` behaviour; when their payloads gain the text they only need to set `lastMessage` on `task.turn.completed`, and self-resume turn-ends then become silent too.
 
@@ -782,7 +819,7 @@ Notifications resolve through a **layered config**: built-in defaults → global
 |---|---|
 | `none` | nothing |
 | `done_only` | `task.done`, `task.failed` |
-| `alert_only` *(default)* | `done_only` + `task.blocked`, `task.approval.requested`, `task.input.requested`, `task.timeout`, `task.overtime` |
+| `alert_only` *(default)* | `done_only` + `task.blocked`, `task.approval.requested`, `task.input.requested`, `task.timeout` |
 | `all` | every lifecycle event (incl. progress/heartbeat noise) |
 
 **`cap`** (default `on`) gates explicit captain pushes via `squadrant telegram send` — set `cap off` for a project to stop the captain DM-ing you there (independent of idle-mute; an explicit push is not dropped just because the topic is idle-muted).
@@ -803,7 +840,7 @@ The user-level projection now also inlines `templates/captain.generic.md` and `t
 
 opencode additionally gets squadrant's skills projected as **loadable skill dirs**, not just inlined markdown. On every `squadrant` invocation and on daemon boot, the shipped `plugin/skills/<name>/SKILL.md` files are synced (copy-if-changed + prune) into the **user-scope** opencode skills dir `~/.config/opencode/skills/<name>/SKILL.md`, so `skill <name>` resolves in an opencode captain/crew/side session — parity with claude's `--plugin-dir`. User-scope is deliberate: it serves every project and every opencode session without writing into managed project repos (where it would drift), and it is reconciled from the shipped source on every run so an install/update can't leave it stale. Each synced dir carries a `.squadrant-managed` marker — only marked dirs are refreshed or pruned, and a name collision with a user-authored opencode skill is reported as a skip rather than clobbered. Skills without loadable frontmatter (`handback`, `takeover`) are not projected. ([#791](https://github.com/tu11aa/squadrant/issues/791))
 
-Claude crews load a smaller plugin dir, `~/.config/squadrant/plugin-crew`, which holds only the skills a crew is told to use (`CREW_SKILLS` in `packages/shared/src/lib/runtime-sync.ts`): `karpathy-principles`, `takeover`, `handback`, `rules-ops`, `knowledge-review`, `knowledge-extract`, `human-review-guide` and `workspace`. Captains and command sessions load the full `plugin` dir. A test fails if a crew template, the daemon's reconcile-due message or a crew skill names a skill missing from that list ([#1002](https://github.com/tu11aa/squadrant/issues/1002)). opencode crews read the user-scope skills dir above, which holds every skill.
+Claude crews load a smaller plugin dir, `~/.config/squadrant/plugin-crew`, which holds only the skills a crew is told to use (`CREW_SKILLS` in `packages/shared/src/lib/runtime-sync.ts`): `karpathy-principles`, `takeover`, `handback`, `rules-ops`, `knowledge-review`, `knowledge-extract`, `human-review-guide`, `workspace` and `live-check`. Captains and command sessions load the full `plugin` dir. A test fails if a crew template, the daemon's reconcile-due message or a crew skill names a skill missing from that list ([#1002](https://github.com/tu11aa/squadrant/issues/1002)). opencode crews read the user-scope skills dir above, which holds every skill.
 
 **Entry skills in every Claude session ([#1317](https://github.com/tu11aa/squadrant/issues/1317)).** A Claude session squadrant did not start has no `--plugin-dir`, so it used to have none of these skills. Now `~/.claude/skills/squadrant` is a link to `~/.config/squadrant/plugin-entry`: the plugin manifest and the skills that bring a session into squadrant (`ENTRY_SKILLS`: `join`, `take-task`), without hooks. Claude Code loads a plugin folder it finds there by itself, so every session has `/squadrant:join` and `/squadrant:take-task` (about 180 tokens). The link is made or repaired on every `squadrant` invocation and on daemon boot (`linkEntrySkills`), so it is there after an install as soon as one of these ran, for sessions started from then on. In a session with `--plugin-dir` that plugin has the same name and wins: nothing shows twice, and the `/plugin` Errors tab has one "Not loaded" row for the small one. A folder, file or link of yours at that place is left alone. A link `~/.claude/skills/take-task` into squadrant's own plugin, which these docs once told you to make, is removed. Checked with Claude Code 2.1.358; its docs do not say since which version it loads such folders. An older one ignores it.
 
@@ -879,7 +916,7 @@ The catalog needs Node 22.13 or newer (`node:sqlite`); on an older Node `squadra
 |---|---|
 | `.catalog/catalog.db` | SQLite: one row per document, and a log of every change with time and author. The history stays after a file is gone. |
 | `.catalog/index.html` | The page `open` shows, rewritten by `reconcile`. |
-| `kinds.yaml` | Yours. Written once with the defaults; after that it changes only when you ask: `kinds --apply`, or a new kind or folder rule from the dashboard. |
+| `kinds.yaml` | Yours. Written once with the defaults; after that it changes only when you ask: `kinds --apply`, or a change in the dashboard (Settings of the Documents tab, or a folder rule from the Sort dialog). |
 | `.catalog/kinds-backup/` | The file as it was before each such change. |
 | `.catalog/filing.log` | Append only, for people: one line each time a document is filed, sorted or moved (time, what, id, kind, path, from where, by whom). |
 | `.catalog/moves/` | The undo list of each `move --apply`. |
@@ -908,6 +945,8 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 1. Claude Code's `PostToolUse` hook on `Write` (`squadrant hooks claude workspace-record`) records each file a session writes under a project, with the session or crew as author. It never fails the session: on any error, or a catalog locked for a second, it records nothing. If it could not sort a new document it says so (next paragraph).
 2. `scan` finds the rest: files made by scripts or edited in place, and everything other agents write. Agents other than Claude have no hook and are covered by `scan` only.
 3. `add` says what a file name does not: title, PR, task, what it replaces.
+
+**Files that become a folder.** When a folder of catalogued files comes to count as one document (moved into the home of its kind with `workspace move`, given a kind with `add`, or a rule now covers it), the next scan takes the files' entries out of the list. Each keeps its title, notes, kind and history (`show <id>`), and the folder's history names it. `find` answers an old path, or the path of a file in it, with the folder. It and the page's search box also still find such a file by its old title, notes, kind and features: they show the folder and name the file in it, as long as the file is there and was no old version or expired document by then. That holds for a file still in the inbox too, unless a version before 0.51 took its entry out. For that `find` takes a `--kind`, `--project` or `--feature` of the file or of the folder; the page's filters go by the folder's own. A file that is never on the delete list keeps its entry inside a folder that can be, so `sweep` leaves that folder.
 
 **Inside a folder.** For a folder that is one document, the catalog keeps the names of the documents in it (md, html, txt, pdf, Office files, csv; no pictures, code or `node_modules`), at most 300, those nearest the top first, as of the last scan. `find` and the page search them and say which one matched.
 
@@ -963,7 +1002,7 @@ The delete list is only a list. `sweep --apply` is the one command that deletes,
 
 **Skills.** `squadrant:workspace` (every session, crews included) and `squadrant:workspace-tidy` (sorts the inbox, fixes kinds and rules, finds replaced documents: one proposal with numbers before and after, and nothing changes before your answer). It moves and deletes no file. The Documents page and `status` say "Worth a tidy" at 25 documents to sort, or 5 in one folder.
 
-**Behind the defaults.** squadrant never rewrites an existing `kinds.yaml`, so a new default does not reach it by itself. When the file lacks or differs from the default kinds (a kind, a kind's retention or group, a group or its label), the Documents page shows a folded note listing each difference and `status` prints one line. Both only tell: a change is made by a tidy you ask for. Kinds you added, colours and icons are not counted, nor are rules, features and roots. A difference you chose on purpose stays listed.
+**Behind the defaults.** squadrant never rewrites an existing `kinds.yaml`, so a new default does not reach it by itself. When the file lacks or differs from the default kinds (a kind, a kind's retention or group, a group or its label), the Documents tab's [Settings](#documents-tab-settings) list each difference under "New in the defaults", with their number on the switch, and `status` prints one line. You take over one or all of them there, or ask for a tidy. A default kind you renamed is not missing: its folder tells. Kinds you added, colours and icons are not counted, nor are rules, features and roots. A difference you chose on purpose stays listed.
 
 #### Documents tab actions
 
@@ -973,7 +1012,7 @@ In `squadrant dashboard --web` the Documents tab also sorts and corrects. The pa
 |---|---|
 | Sort (dialog, or one click in the drawer) | gives one or several documents a kind, with a title and a note for one |
 | "Do the same for everything directly in …" | also adds a rule `<project>/<folder>/*` above the first `unsorted` rule. Files in subfolders are not matched. No rule when the folder's name has `* ? { } [ ] ,` or an earlier rule already covers it |
-| New kind | adds one line to `kinds.yaml` above `unsorted`; documents that proposed the name are sorted |
+| New kind (in Settings, and in the Sort dialog) | adds one line to `kinds.yaml` above `unsorted`; documents that proposed the name are sorted |
 | Add link | records a web address; nothing is downloaded |
 | Kind badge, title, note in the drawer | change in place; a kind change offers Undo. A kind that puts the document on the delete list asks first |
 | Mark replaced, Close it | as `add --supersedes` and `close`; no undo |
@@ -985,7 +1024,27 @@ In `squadrant dashboard --web` the Documents tab also sorts and corrects. The pa
 
 **Keeping current.** Refresh runs `workspace reconcile` in a process of its own, so the other tabs keep answering meanwhile, and reloads, so the line beside it says when the disk was last checked and what was found. The tab does the same by itself when it is opened or comes back into view and the last check is older than 5 minutes; it has no timer and no file watcher. The reload keeps filters, search, view and scroll (folders in the Tree view go back to how they open), and waits while a drawer, dialog, menu or Undo is open, a title, note or search is being typed in, or something is dragged. When the catalog is busy with another change, Refresh says so and nothing changes; a check the page started stays quiet and the next one tries again. It never starts a catalog, and like `reconcile` it moves and deletes no file.
 
-Only the drawer's Delete removes a file, one document at a time. The delete list is still cleared in one go by the `sweep --apply` command it shows. A new kind or rule goes the same way as `kinds --apply` (parsed, backup kept, then a scan); comments and order in the file stay. A `kinds.yaml` written so that a line cannot be added is left alone and the page says so. A wrong rule is taken back by deleting its line.
+Only the drawer's Delete removes a file, one document at a time. The delete list is still cleared in one go by the `sweep --apply` command it shows. A new rule goes the same way as `kinds --apply`; a wrong one is taken back by deleting its line.
+
+#### Documents tab settings
+
+The switch beside the title, or `#settings`, shows every group with its kinds: what each is, how long it is kept, its folder and its number of documents.
+
+| In Settings | What it does |
+|---|---|
+| Edit a kind | description, group and keeping time (`fallback_days`, `closed_days`, `then`, `delete_days`), with the effect on today's documents before you save |
+| Rename | documents, rules and outside folders follow; no file moves, so the kind keeps its folder. Where a folder `<project>/<old name>/` exists, a rule is added so that it still counts |
+| Remove a kind | its documents, rules and folder go to the kind you pick; no undo. Without documents it just goes, with its rules |
+| New group, edit, remove | name, colour and icon; a group is removed only when no kind is in it |
+| New in the defaults | one difference, or all. No sorted document changes its kind; a group that ends up empty goes with "Use all" |
+| Only to read | rules with their hits, features, outside folders, and where the file is |
+
+- **What stays fixed.** `unsorted` and its group; the folder and unit of a kind that exists; and the names squadrant itself files under (`link`, `decision`, `log`, `report`, `live-check`, and any other kind a module declares for its folder): these can change in everything but the name.
+- **How it is written.** Each change rewrites only its own lines, so comments and order stay. The new text is read again and refused if it says anything but the change that was meant, which leaves a file written over several lines alone. Then it goes the way of `kinds --apply`: checked, the old file kept in `.catalog/kinds-backup/`, put in place, scanned.
+- **Delete dates.** A change that gives documents a delete date, or an earlier one, a new kind for waiting documents included, is held back with their number, and done only after a yes to exactly that number. Nothing is deleted by it.
+- **An old page.** When `kinds.yaml` changed since the page was opened, the change is refused and the page says to refresh.
+
+The page `workspace open` writes shows the same view without its buttons. Agents and other tools use `kinds --check` and `--apply`.
 
 The drawer shows a glance at the file: the first paragraph, the first rows of a table, or the picture (up to 8 MB). Only the first 32 KB of a text file are read. HTML files and prototype folders get none, since a picture of them would need a headless browser. The dates in the drawer are the catalog's own.
 
@@ -1048,7 +1107,15 @@ A captain plans and builds in one session, so all it read while planning would b
 3. The daemon asks the [module in the session](#claude-plugin-control-1243) to compact. Nothing is ever typed into the pane. The card shows **Compacting**. A closed session is reopened first, without a turn.
 4. Then the message goes out, with the plan file and the handoff. It says the context was compacted only if it was.
 
-A compact that fails (no answering module, plugin control off, refused, failed, the daemon stopped) stops nothing: the captain builds with its full context, and the card gives the reason, without "Try again", until the captain's next report. A session opened by an older version has no module that compacts: close and resume it once. A card pulled back to the backlog while its captain is compacted takes the build message with it: its session is closed when the compact is over. The size is read from the transcript under the folder's real path, so a project reached through a symlink is measured too; when it cannot be read the daemon writes one log line with the task id. Nothing changes under 100k or when the size cannot be read, for a plan accepted by moving a backlog card (that starts a new captain), for crews, for the commander and for `/squadrant:rollover`.
+A compact that fails (no answering module, plugin control off, refused, failed, the daemon stopped) stops nothing: the captain builds with its full context, and the card gives the reason, without "Try again", until the captain's next report or until it is seen working after the build message arrived (the history keeps the failure). A session opened by an older version has no module that compacts: close and resume it once. A card pulled back to the backlog while its captain is compacted takes the build message with it: its session is closed when the compact is over. The size is read from the transcript under the folder's real path, so a project reached through a symlink is measured too; when it cannot be read the daemon writes one log line with the task id. Nothing changes under 100k or when the size cannot be read, for a plan accepted by moving a backlog card (that starts a new captain), for crews, for the commander and for `/squadrant:rollover`.
+
+#### Sessions of cards are compacted while they work (t86)
+
+The same compact as after an accepted plan, for captains and crews that hold a card: the module in the session does it, nothing is typed, and only Claude sessions have a size that can be read. One that fails is a line in the history; the session goes on with its full context.
+
+- **Before the findings of a review.** The session is compacted when it has 100k tokens or more (`ROLL_FROM_TOKENS`); the message with the findings waits on the record until that is over. The open crews of that captain that idle at 100k or more are compacted at the same time, and `crew send` waits for it as for `crew compact`.
+- **At work.** `contextBudget.captainHard` (350k) for a captain and `crewGate` (250k) for a crew; `enabled: false` switches it off. The size is read every 30 seconds. A session in a turn is asked to commit and end it; then it is compacted and told to go on. One that idles while its crews or a background task work is compacted without a message. After a compact that failed it is asked again when it grew by another 100k (`trim` on the record).
+- **Never** while a question is open, a plan or a finished report waits, the work is parked, or the operator typed in its tab in the last 10 minutes.
 
 #### What "finished" needs: the local gate
 
@@ -1058,12 +1125,12 @@ A finished report is not taken on trust. Before it is recorded the daemon looks 
 |---|---|---|
 | Commits | files are not committed, or the work is on no branch or on a shared one | all |
 | Verify evidence | not green for exactly this commit ([Local verify](#local-verify-and-evidence-1136)); skipped in a repo that declares no steps, and with `verifyGate: off`. `warn` refuses here | all |
-| Live check | no path (`liveCheck`) that exists, and no reason (`noLiveCheck`) | not a captain's crew |
+| Live check | `liveCheck` is not there, or is neither a folder with a `review.html` nor an `.html` file; the page is the unfilled sample, or older than the `review.json` beside it ([one page per live check](#one-page-per-live-check)); no `liveCheck` and no reason (`noLiveCheck`) | not a captain's crew |
 | Conflict | merging the base into the branch would conflict (#1357); only in a project with steps of its own | not a captain's crew |
 | CI | the open pull request lacks the newest commit, its required checks (all, when none is required) failed or still run, or GitHub could not say. Not looked at in a project with steps before review: they push and wait for the checks | not a captain's crew |
 | Pull request text | the project runs steps, there is no pull request, and `prText` names no file with a title | not a captain's crew |
 
-A branch without commits of its own is work without code: nothing is checked and no step runs. What was found is kept with the report (`finished.check`) and shown on the card: the reason for no live check, and a live check older than the last commit. What was refused is kept too (`gate`, event `report.refused`) and stands on the card until a report is taken. A captain reports with `report.finished`. A crew's `crew signal done|review` first asks the daemon (`planner-check`); with the daemon down, the signal is kept as before and counts as not checked. A session that runs in another folder than its work passes `worktree`.
+A branch without commits of its own is work without code: nothing is checked and no step runs. What was found is kept with the report (`finished.check`) and shown on the card: the reason for no live check, and a live check older than the last commit. What was refused is kept too (`gate`, event `report.refused`) and stands on the card until a report is taken. A captain reports with `report.finished`. The brief of a crew without a captain says what its first done signal must carry (#1405). A crew's `crew signal done|review` first asks the daemon (`planner-check`); with the daemon down, the signal is kept as before and counts as not checked. A session that runs in another folder than its work passes `worktree`.
 
 #### Before review, and what "done" does
 
@@ -1076,13 +1143,14 @@ A branch without commits of its own is work without code: nothing is checked and
 | Card | In progress | dashed in "Waiting for you", not counted, no notice | dashed in Done, not counted |
 | Through | the next stage starts | the card is solid: `waiting` is `finished` now | the task is done |
 
+- **Green (t99):** when the last step before review is through, the task's session is told, so that it can say in its tab what to look at. Not when the operator had said done already, nor while the session is on the operator's words, and a closed session is not opened for it.
 - **No file, or `workflow: ignore`:** nothing runs before review, and done only marks the task done. The commander asks once per project; `workflow: ignore` is written when it asks, so it never asks again.
 - **The run** is on the record (`finishing`). The stage stays `progress`: goals, phases and "done today" count the task only when the steps are through.
 - **Not before review:** a child task (its work goes to its captain) and work without code. Done runs no steps for them either.
 - **A failed step goes to the task's session**, in both lists: the run ends, the finished report is taken back, the card is In progress with what stopped (`fixing`: phase, step, reason, conflicting files, failures in a row), and the session gets the step, the end of its output, the path of the whole output (`_planner/<project>/runs/<id>/` under the state root) and the files that conflict. A closed session is reopened. It solves it and reports finished again; gate and steps run from the start. Event `workflow.sent-back`.
 - **After a failed Done the operator's word stays** (`doneWord`): when the steps before review are through again, Done starts by itself. A done said while those steps still run is kept the same way. `task.redo`, a drop, a move to the backlog and a session that gives up take it back.
-- **The operator decides** only when the session cannot: it asks or gives up; a `session` step was not reported or reported failed; the daemon stopped during a step of Done; or a step failed the fourth time in a row (`FIX_TRIES`; one count for every step). Then the step stays failed on the record and the card is under "Waiting for you". `task.retry` goes on from it, with the steps that are not done read from the file again, and is the operator's word like done itself; `task.redo` sends the work back; a new finished report replaces the run.
-- **At the fourth failure** (t65) the session is told too, and a closed one is reopened: which failure it is, that it needs the operator's check, to change no code, to explain it in its tab with a recommendation, and the choices: fix it, let the finding pass (for a review; else try the step again), or stop. The operator's notice names the same choices. "Let it pass" has no button: the session writes the decision on the card, and the next review follows the card. The count starts again with a finished report after the operator typed something at the stop, or with `task.redo`; a report without a word of theirs goes on counting, and each further failure is told as well. What is typed to Codex, OpenCode and Gemini is not seen, so there it takes "Send back".
+- **The operator decides** only when the session cannot: it asks or gives up; a `session` step was not reported or reported failed; the daemon stopped during a step of Done; a step failed the fourth time in a row (`FIX_TRIES`; one count for every step), or a [review](#the-rounds-of-a-review-t86) stopped at a blocker, which counts for itself. Then the step stays failed on the record and the card is under "Waiting for you". `task.retry` goes on from it, with the steps that are not done read from the file again, and is the operator's word like done itself; `task.redo` sends the work back; a new finished report replaces the run.
+- **At the fourth failure** (t65) the session is told too, and a closed one is reopened: which failure it is, that it needs the operator's check, to change no code, to explain it in its tab with a recommendation, and the choices: fix it, let the finding pass (for a review; else try the step again), or stop. The operator's notice names the same choices. "Let it pass" has no button: the session writes the decision on the card, and the next review follows the card. A review that stops at a blocker does the same. The count starts again with a finished report after the operator typed something at the stop, or with `task.redo`; a report without a word of theirs goes on counting, and each further failure is told as well. What is typed to Codex, OpenCode and Gemini is not seen, so there it takes "Send back".
 - **Every notice for the operator is a line in the daemon log**: `planner: notice for <project>/<task> given to cmux: <text>`, or `... failed: <reason>`.
 - **Conflicts** (`conflictOf` in `finish-check.ts`: `git fetch`, then `git merge-tree`, nothing in the worktree changes) are looked for in the gate, before the first step of each list, after a failed step, and for work that waits for the operator: with the pull request poll every five minutes, and right after a Done went through. A waiting card that conflicts goes back to its session (`fixing.phase: "review"`). The session merges the base in; it never rebases.
 - **Held back:** done for a task whose work was not checked is refused. `noWorkflow` (`--no-workflow`) only marks it done.
@@ -1132,19 +1200,38 @@ Turning it up is the operator's word; the commander may turn it down. Switching 
 
 What the operator does with the card starts the count anew. The door refuses `task.accept-plan` by automatic mode for a plan whose own review did not pass. When automatic mode stops deciding for the card, the plan waits for the operator like any other.
 
-**The live check of the whole goal** (t57). When every card of a goal in the run is done, and at least one had code, the daemon makes one more card, "Live check of the whole goal g…" (`checksGoal`), in the phase after the last. It runs like any other card, on a crew, in a worktree cut from the merged base: it tries every "done when" line and what the cards do to each other on the running product, changes no code, and files a card per defect. It cannot be reported finished without `--live-check <folder or report>` or `--live-check-skipped <reason>`. More work in the goal after that gets a new one; dropping the card is a no to it.
+**The live check of the whole goal** (t57). When every card of a goal in the run is done, and at least one had code, the daemon makes one more card, "Live check of the whole goal g…" (`checksGoal`), in the phase after the last. It runs like any other card, on a crew, in a worktree cut from the merged base: it tries every "done when" line and what the cards do to each other on the running product, changes no code, and files a card per defect, which is then a [follow-up](#follow-ups-of-a-goal-t87) of the goal. It is told which follow-ups are open, so that it files none of them twice. It cannot be reported finished without `--live-check <folder>`, with the `review.html` in it, or `--live-check-skipped <reason>`. More work in the goal after that gets a new one; dropping the card is a no to it.
 
-**Goal check.** When nothing in a goal that ran can move any more, the live check included, the daemon asks the commander once to have a subagent check the combined result against the "done when" lines. `goal.check { id, verdict, text }` (commander; `met`, `partly`, `not met`) is kept on the goal's run and written into the report as "read by an agent".
+**Goal check.** When nothing in a goal that ran can move any more, the live check included, the daemon asks the commander once to have a subagent check the combined result against the "done when" lines. It names the open follow-ups, to be judged. `goal.check { id, verdict, text }` (commander; `met`, `partly`, `not met`) is kept on the goal's run and written into the report as "read by an agent".
 
 **Where the work is** (t57, `planner/where.ts`). For the open goals of the run the daemon looks up, every 5 minutes and after each Done, three facts about the done cards with code: **merged** into the base (by the commit, or by the merge commit of the pull request, so a squash counts), **in a build** (the first release tag that has it, else the build installed here), **running on this machine**. They stand on the goal on the board beside "Mark reached", in `task status` and in the report. What cannot be found out is "not known", never "no". squadrant knows what runs only for its own repo: the version of the daemon itself, unless that runs from a checkout. Another project says it in its `done.yaml`: `running: <command>`, run in the project's folder with 20 seconds; its last line is a version (`1.4.0`, `0.49.0-dev.g1a2b3c4d`) or a commit. The lookup fetches the base and the tags and decides nothing.
 
 **A goal is marked reached only by the operator** (`goal.reach`; the commander passes their words on). The door refuses it from the daemon, whatever the checks say.
 
-**The review step.** `squadrant commander add-review` (`workflow.add-review`, the operator's word) puts it first under `pre-done:`. It runs `squadrant task review`: a fresh agent without a tab, read-only as far as its CLI allows (Claude: only Read, Grep and Glob, no hooks, no MCP servers; Codex: a read-only sandbox; OpenCode: its plan agent; Gemini has no headless adapter and cannot review), with the diff, the card, its "done when", plan and recorded decisions. It exits 1 with the findings, or with a sentence that says it is not about the work when the agent did not answer. A step can name the CLI of the daemon that runs it with `$SQUADRANT_CLI`. Agent and model: `defaults.roles.reviewer`, else those of the session that holds the card (so the fallback is not weaker than the builder), else `defaults.roles.crew` (the builder's model is not recorded, it is Gemini, or it runs through a proxy or direct backend). The verdict line names the model, and says when it is `WEAKER than the builder's`, not comparable with it, or the builder's is not recorded (only Claude's haiku, sonnet, opus and fable are ranked). Each try of a step writes its own log under `<stateRoot>/_planner/<project>/runs/<task>/` (`pre-1.log`, then `pre-1-2.log`, …), so a retry keeps what the failed one said.
+**The review step.** `squadrant commander add-review` (`workflow.add-review`, the operator's word) puts it first under `pre-done:`. It runs `squadrant task review`: a fresh agent without a tab, read-only as far as its CLI allows (Claude: only Read, Grep and Glob, no hooks, no MCP servers; Codex: a read-only sandbox; OpenCode: its plan agent; Gemini has no headless adapter and cannot review), with the diff, the card, its "done when", plan and recorded decisions. It exits 1 with the findings when one is a blocker or a bug, or with a sentence that says it is not about the work when the agent did not answer. A step can name the CLI of the daemon that runs it with `$SQUADRANT_CLI`. Agent and model: `defaults.roles.reviewer`, else those of the session that holds the card (so the fallback is not weaker than the builder), else `defaults.roles.crew` (the builder's model is not recorded, it is Gemini, or it runs through a proxy or direct backend). The verdict line names the model, and says when it is `WEAKER than the builder's`, not comparable with it, or the builder's is not recorded (only Claude's haiku, sonnet, opus and fable are ranked). Each try of a step writes its own log under `<stateRoot>/_planner/<project>/runs/<task>/` (`pre-1.log`, then `pre-1-2.log`, …), so a retry keeps what the failed one said.
 
-**What a review leaves for the next one** (t65, `lastReview` on the record: `sha`, `card`, `findings`, `notes`). `task review` prints it as its first line, `{"taskReview": …}`, and the daemon stores it with the commit that was checked, only for a step with `review: true` and only when the review was completed. The next review reads the diff from that commit, only in files that the work itself changes against the base, so a merge of the base brings in no other files. It is given the earlier findings and notes, says which findings are not solved, and makes no new finding in code that was reviewed unless the new change breaks it. When title, text or "done when" changed (`card` is their digest) it checks the new text against the whole work. When the commit is not in the branch any more (a rebase), everything is read again. When the last review passed and nothing of the work changed, no agent is started.
+**What a review leaves for the next one** (t65, `lastReview` on the record: `sha`, `card`, `notes`; the findings are in `rounds`, see below). `task review` prints what the reviewers said as its first line, `{"taskReview": …}`, and the daemon takes it in with the commit that was checked, only for a step with `review: true` and only when the review was completed. The next review reads the diff from that commit, only in files that the work itself changes against the base, so a merge of the base brings in no other files. It is given the open findings, the settled ones and the notes, says of each open one if it is fixed, and makes no new finding in code that was reviewed unless the new change breaks it. When title, text or "done when" changed (`card` is their digest) it checks the new text against the whole work. When the commit is not in the branch any more (a rebase), and for a card that Patrol made, everything is read again, with the same findings to judge. When the last review passed and nothing of the work changed, no agent is started.
 
-A diff over 150,000 characters is split between files into parts, each read by its own fresh agent at the same time; every part is told the files of the others. One part with a finding fails the review; one without an answer ends the others, and the review was not made. More than 8 parts are not reviewed. A single file over the limit is a part of its own and is cut, with the note to read the file.
+A diff over 150,000 characters is split between files into parts, each read by its own fresh agent at the same time; every part is told the files of the others. One part that still sees an earlier finding keeps it open; one without an answer ends the others, and the review was not made. More than 8 parts are not reviewed. A single file over the limit is a part of its own and is cut, with the note to read the file.
+
+<a id="the-rounds-of-a-review-t86"></a>
+**The rounds of a review** (t86; rules in `planner/rounds.ts`, [design](specs/2026-12-31-review-loop-design.md)). `task review` only says what was found. The daemon counts it and decides what follows, whatever the exit code of the command:
+
+| Level | What it is | What happens |
+|---|---|---|
+| blocker | loses data, gets around an approval or a security rule, or a "done when" line is not met | sent back; still open after three tries the card waits for the operator, unmerged. Never a follow-up |
+| bug | real, but it can wait | sent back; still open after three tries it gets a follow-up card, and the steps go on |
+| minor | small, or taste | written down. It sends nothing back and gets no card |
+
+- **A finding** is on the record (`rounds.findings`): `F1`, `F2`, … over all rounds, level, places, what, how to check, tries, state (`open`, `fixed`, `follow-up`, `allowed`, `disproved`, `noted`). A **try** is one time that it was sent to the session. One without a level is a bug; one that the next review does not mention stays open.
+- **Another old place** of an earlier finding is a finding of its own, `case of F2`. It becomes a follow-up at once, unless it is a blocker.
+- **At most five reviews** in a loop (`MAX_ROUNDS`). From the fifth on nothing goes back: open bugs become follow-ups, open blockers stop the card. The count and the tries begin again when all steps passed, with "Send back", and with a finished report after the operator answered at the stop.
+- **A second agent** gets the blockers of a round and tries to disprove them: each stands, is a bug, is minor, or is wrong. It has what is left of the 18 minutes; with less than two, or without an answer it can use, they stand.
+- **"Let this finding pass"** is written on the card and the next review follows it. For a blocker that counts only when the operator typed or did something on the card after the finding was made.
+- **Not counted here:** a failed push, CI or conflict, a review that was not made, and a review command of the operator's own that prints no such line. They keep the count of three in a row (`fixing.n`), which a round of findings leaves as it is (`fixing.review`).
+- **Follow-up cards** are made by the daemon in the backlog, without a ticket: the finding in full, the round's file, the goal it was found in, and open cards that name the same file. A finding and its other places share one card while it is in the backlog. The two cards are related; the follow-up is not linked to the goal, it is one of its [follow-ups](#follow-ups-of-a-goal-t87). The text of the pull request gets a part "Known and left open" with the place and the words of each that is not solved since (its card done, or merged back), without the card. Nobody reads that part before it is pushed, so the daemon looks at it: a home folder becomes `~`, and one that names a token, a mail address or another registered project is only counted ("1 more, not described here"), on every card. A pull request that is open already keeps its text. A fix of Patrol's that left one waits for the operator.
+- **Every round in full:** `<planner root>/<project>/tasks/<id>/review-<n>.md`, among the files of the card and in the Documents tab. The history has one line per round ("Review 2: 1 blocker and 1 bug sent back, 1 follow-up (t120), 3 minor"), the board shows the open findings with level and try.
+- A card from before has its old findings as open bugs that were sent once.
 
 **What is decided**, on the daemon's tick, by rule (`planner/automatic.ts`) and through the same door as everything else, as `{ role: "daemon", via: "automatic" }`, never as the operator's word:
 
@@ -1167,7 +1254,7 @@ Only starting is limited to the active goal; cards that are at work are decided 
 
 **Holding back.** At most `sessions` sessions at work before another is started, over all projects; the operator's own starts are never held. Two sessions whose turn died on an API error within ten minutes stop new starts for 30 minutes (`runs[].pausedUntil`). While a goal is active the machine is kept awake (`caffeinate`, macOS only; the lid has to stay open); on battery there is one notice, and under 20 % nothing new starts.
 
-**The report** is written when nothing in the run can move without the operator, and again with the morning message: `~/squadrant/planner/<project>/runs/<day>-<time>.md` (a second run of the same minute has its second in the name too), with what is done, what was decided, what waits and why, and what was not checked. Per card it also lists each step that failed with its finding, how often the work or its plan was sent back, and the cards that the run's sessions filed. Per goal it has the live check of the whole with its evidence, where the work is, and the goal check. Its short form goes to the tab and to Telegram. The record of the last run is in `_planner/_runs/<scope>.json` under the state root and on the board as `runs`.
+**The report** is written when nothing in the run can move without the operator, and again with the morning message: `~/squadrant/planner/<project>/runs/<day>-<time>.md` (a second run of the same minute has its second in the name too), with what is done, what was decided, what waits and why, and what was not checked. Per card it also lists each step that failed with its finding, how often the work or its plan was sent back, and the cards that the run's sessions filed. Per goal it has its open follow-ups (their number is in the first line of the short form, with a line for each), the live check of the whole with its evidence, where the work is, and the goal check. Its short form goes to the tab and to Telegram. The record of the last run is in `_planner/_runs/<scope>.json` under the state root and on the board as `runs`.
 
 *Which goals.* A report lists the goals in which automatic mode did something while the run lasted, those that had their go (or no plan) and an open card when it began, and those that got their go while it lasted. A goal that was finished before the run is not in it, also when it got a new card since.
 
@@ -1177,6 +1264,8 @@ Only starting is limited to the active goal; cards that are at work are decided 
 |---|---|
 | `defaults.planner.automatic.sessions` | 3 |
 | `defaults.planner.automatic.keepAwake` | `true` |
+| `defaults.patrolHealers`, `defaults.patrolHealsPerDay` | 1 and 5, see [healing a fault](#healing-a-fault) |
+| `defaults.patrolUpdates` | `on`; `off`: a develop build does not [update itself](#this-mac-follows-develop) |
 | `defaults.patrolEveryMinutes` | 30 (the older `defaults.planner.patrol.everyMinutes` is still read) |
 
 ##### Hanging cards
@@ -1185,7 +1274,7 @@ Only starting is limited to the active goal; cards that are at work are decided 
 
 | Finding | What a script does first, at most twice per card and cause | Then |
 |---|---|---|
-| `no-report`: a turn ended with nothing reported and nothing pending (crews too; also after an API error) | asks for the report | commander |
+| `no-report`: a turn ended with nothing reported and nothing pending (crews too; also after an API error), or a captain's turn ended while a question of its crew to it is open for 30 minutes | asks for the report; for a question, with the crew and its words | commander |
 | `silent`: a captain is still silent after it was asked | asks once more (once) | commander |
 | `session-gone`: the session is closed or failed, or stalled with no process left (a crew in one long command is called stalled too, and is at work) | reopens it with what it missed | commander |
 | `action-failed`: a start or another action failed | tries it again | commander |
@@ -1194,9 +1283,9 @@ Only starting is limited to the active goal; cards that are at work are decided 
 | `dialog`: a dialog is open for more than 10 minutes | nothing | commander |
 | `no-life`: at work, and no sign of life for an hour | nothing | commander |
 
-Not a finding: a parked card (and its children), a card in the backlog, done or dropped; what waits for the operator (question, plan, finished, gave up, stopped step); on Manual, a session that was closed through squadrant; a captain that waits for its crews; a session with a background task or a wakeup of its own; anything while a run is paused. On Automatic only the cards of goals in the run, their children included.
+Not a finding: a parked card (and its children), a card in the backlog, done or dropped; what waits for the operator (question, plan, finished, gave up, stopped step); on Manual, a session that was closed through squadrant; a captain that waits for its crews (one that left a crew's question open does not); a session with a background task or a wakeup of its own; anything while a run is paused. On Automatic only the cards of goals in the run, their children included.
 
-**Repairs** go through the door as `{ role: "daemon", via: "patrol" }`, are events (`patrol.repaired`), and are counted on the card (`repairs`) until it makes progress: a report, an accepted plan, an answer, or the operator typing.
+**Repairs** go through the door as `{ role: "daemon", via: "patrol" }`, are events (`patrol.repaired`), and are counted on the card (`repairs`) until it makes progress: a report, an accepted plan, an answer, or the operator typing; what was tried for `no-report` and `silent` on a captain is also forgotten when its crew asks it something, and when it answers or passes the question up.
 
 **The commander** gets what is left in one message per patrol, each card and cause once. It may `task.resume`, `task.retry`, `task.tell {id, text}` (a message to the live session), `task.park`, and for a crew's dialog `task.pick` an option that declines, only for a card of its last patrol message (a captain's dialog cannot be picked from outside its tab). When it has not taken the message by the next patrol, or its session does not run, the cards are parked on Automatic ("the commander was not there to look") and only listed on Manual. A card that still hangs at a later patrol after the commander looked is parked on Automatic too: it would hold its goal and the goals behind it. The daemon starts no commander. An idle commander whose context is **100k tokens or more** is compacted before that message, because waking it sends the whole context again: the message goes into the mailbox once the compact runs, and delivery is held until it is over. If the commander is not idle within 2 minutes, or there is no way to compact it, it gets the message as it is. A failed compact costs nothing but the attempt, and nobody is told. (`wakeCommander` in `daemon/planner.ts`, `CompactFirst` in `daemon/captain-compact.ts`.)
 
@@ -1276,6 +1365,17 @@ The session of a linked task is told one line: the goal, its last day and days l
 **Mark reached ([#1308](https://github.com/tu11aa/squadrant/issues/1308)).** One rule, decided in the daemon: an open goal can always be marked reached, also a late one and one without tasks. With open tasks, or open children of its tasks, the first `goal.reach` changes nothing and names them; it goes through with `withOpen: true` (`goal reach <id> --with-open`, the second button of the board's warning), and the history says what was still open. When the last task is done the operator gets one notice, and a line under "Waiting for you" (`task status`, the morning message, the board's header) until the goal is marked or gets new work. The question shows on open goals only. On the board "Mark reached" is on the goal when all is done or its period is over, and always in its drawer.
 
 **Reopening a goal ([#1307](https://github.com/tu11aa/squadrant/issues/1307)).** `goal reopen <id>` opens a reached, let-go or deleted goal again: the operator's (the commander with their words), never a captain or crew. The notice that all tasks of a goal are done goes to the commander's tab (#1314), not to the tab of the last task, which is closing. On the board it is "Reopen" in the goal history, and "Undo" right after Mark reached, Let go or Delete. A goal whose period is over comes back late, with its old last day. A **reached** goal also reopens by itself when one of its tasks is reopened, by anyone, with a history line that names the task; a let-go or deleted one stays closed. A session at work gets one message per change: the goal was reached, let go, deleted (go on unless told otherwise) or is open again; "no longer has a goal" only when the task was taken off it. A task started under a reached goal is told so.
+
+<a id="follow-ups-of-a-goal-t87"></a>
+**Follow-ups (t87, [design](specs/2026-12-31-goal-follow-ups-design.md)).** A follow-up of a goal is a card without a parent that came out of its work and is not in it: what the daemon filed because a [review](#the-rounds-of-a-review-t86) could not get a bug fixed, or what the session of its [live check](#the-mode-who-decides) filed. Other cards that sessions file are none. It is computed on every read (`planner/follow-ups.ts`) from the card it came from, and belongs to the goal that this card is in now: `followUp: { of, goal }` on the card, `followUps` on the goal with the open ones. **Open** is one that is not done, not dropped and in no goal. It holds nothing up, is no part of "all done", and nothing starts it, in Automatic either.
+
+| The operator | Board | Terminal | Then |
+|---|---|---|---|
+| leaves it | Mark reached | `goal reach g1` | the answer and the goal's history name what stays open; the goal keeps showing it |
+| moves it in | "Move in", "Move all", or drag it on the goal | `task link t9 g1` | it is work of the goal, in a new phase after the last one; the next ones moved in join that phase until it is through. The old goal check is thrown away, and in Automatic it starts and the live check of the whole goal comes again. A **reached** goal opens again, out of the run |
+| drops it | "Drop" | `task drop t9` | as any card, with Undo |
+
+They stand on the goal and in its drawer, on the card ("follow-up of g1"), in `task status`, in `goal list` (also for a reached goal), in the notice that all is done, in the morning message and in the run report. In another goal, or done, one stays in the goal's drawer and is not counted. A card without a goal that a follow-up is merged into takes its place. Fixing one on a pull request that is still open is not possible yet: it always gets its own.
 
 #### The plan of a goal (#1342)
 
@@ -1405,7 +1505,7 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 - **Live check of the whole goal**: the card automatic mode made for it, what it says, and its report. "None yet" when there is no such card.
 - **History**, and Mark reached, Carry over, Let go, Delete. A closed goal is only read, with Reopen.
 
-**The live check, one click away (t64).** A card with a live check has a link "live check" on it, in every column, that opens its report in a new tab; a folder without a page to read is shown in Finder. It is the one the work was reported with, or before that the newest document of the kind `live-check` on the card. "older live check": commits came after it. "no live check": the work was reported without one, and the reason is in the tooltip. In the side bar a goal of the automatic run links the live check of the whole goal the same way: its report, its card while there is none, or "no goal live check yet". The run report links it too.
+**The live check, one click away (t64).** A card with a live check has a link "live check" on it, in every column, that opens its report in a new tab: the `review.html` of the run. A folder from before that page was asked for opens the log it has, or is shown in Finder. It is the one the work was reported with, or before that the newest document of the kind `live-check` on the card. "older live check": commits came after it. "no live check": the work was reported without one, and the reason is in the tooltip. In the side bar a goal of the automatic run links the live check of the whole goal the same way: its report, its card while there is none, or "no goal live check yet". The run report links it too.
 
 **Settings and Report.** A switch beside the title goes between the board and two more views; the button next to it names the [mode](#the-mode-who-decides) of the project. **Settings** has, for the chosen project, the mode, the run (its goals in order, where each one is, "Go", the plan with its "done when" lines and unsure marks, earlier, later, remove, add), the limits, whether Patrol is on and a way to its tab, and `done.yaml`: its steps, and the file to edit. A change is checked before it can be saved, one backup is kept (`done.yaml.bak`), a file that changed on disk meanwhile is not written over, and a save that takes the review step out turns Automatic back to Manual. When Automatic is refused for the want of that step, a button adds the standard one. The numbers are one set for the machine. **Report** looks like the [Patrol](#patrol) tab and shows the same data as the [report file](#the-mode-who-decides): the numbers of the group's last run, a yellow box per card that waits for you, one line per card, and the earlier runs of today, 7 days or a range within the last 30. The search looks through the goals and cards of all of them. A run opens in a drawer with everything its report says; a card opened from there leads back to it. On the board a goal of the run is marked "automatic, 1 of 3", and it shows how much of its work is merged, in a build and running here, and a card shows "parked", "2 choices made for you", "not sure" or "built locally, not sure".
 
@@ -1698,6 +1798,7 @@ Where each module's data is today. State paths are relative to the [state root](
 | Commander (task records, goals) | `planner/`: goals, each task's own copies, daily logs | task records and the event log (`_planner/<project>/`); the log is never rotated |
 | GitHub reactor | none | pools, sources, cursors (`reactor/`) |
 | Telegram | none | topics, offsets (`telegram-state.json`) |
+| Test slots | none | what runs and waits now (`heavy-slots/`); a file goes when its command ends |
 | Develop build (`update --develop`) | none | the clone and the last two packages (`_develop/`) |
 
 Rules for a new module or integration:
@@ -1729,7 +1830,8 @@ All of it resolves through one helper, `stateRoot()` in `@squadrant/shared`, and
   _results/  _shared/   crew results, cross-project state
   rules-inject/         rules seen-set per session
   knowledge-schedule.json  liveness.json  sessions.json  …
-  patrol/               Patrol: inbox/, faults/, evidence/, run-state.json (see Patrol)
+  heavy-slots/          test slots: one file per slot in use and per waiting command
+  patrol/               Patrol: inbox/, faults/, evidence/, heals/, healing.json, run-state.json (see Patrol)
   logs/squadrantd.log   daemon log (launchd stdout/stderr) = logsRoot()
   .seeded-from-legacy   marker: the one-time legacy copy ran
 ```
@@ -1753,30 +1855,166 @@ Because the layout is flat, a project dir shares a namespace with those entries.
 
 ## Patrol
 
-Patrol collects every fault of squadrant itself once in one list and keeps the daemon running from outside. It heals nothing yet: no healer, no ticket, no card ([spec](specs/2026-12-28-patrol-design.md)). It is one switch for the machine, on unless `defaults.patrol` is `"off"`.
+Patrol collects every fault of squadrant itself once in one list, keeps the daemon running from outside, and starts a [healer](#healing-a-fault) for each fault that finds the cause and fixes it when that is safe ([spec](specs/2026-12-28-patrol-design.md)). It is one switch for the machine, on unless `defaults.patrol` is `"off"`.
 
-**A module tells of a failure** with `reportFault({ area, what, error?, project?, task? })` from `@squadrant/shared`: one small file in `<stateRoot>/patrol/inbox/`. It never throws, needs no daemon, does nothing while Patrol is off (and the first run after "on" starts at the end of every file, with an empty inbox), and is capped (5 of the same a minute in one process, 500 files in the inbox). `area` is one of `FAULT_AREAS`. `first: true` marks a lost message, a lost report or a failed step. Who calls it today: the last catch of every command (a programming or system error only; a plain sentence is an answer, not a fault; a hook stays fail-open and every error counts, a wrong argument is none, such as damaged JSON or a file name that does not exist; a signal lost because the daemon was away for a moment is one record for all of them, and counts at the third time), the hooks, the daemon's crash handlers and failed requests, and the places that lost a message, a report or a record without a word. The other places that swallow an error are not covered yet.
+**A module tells of a failure** with `reportFault({ area, what, error?, project?, task?, first?, outside?, once? })` from `@squadrant/shared`: one small file in `<stateRoot>/patrol/inbox/`. It never throws, needs no daemon, does nothing while Patrol is off (and the first run after "on" starts at the end of every file, with an empty inbox), and is capped (5 of the same a minute in one process, 500 files in the inbox). `area` is one of `FAULT_AREAS`. It never holds the content of a message, a prompt or a file: what `JSON.parse` quotes and the arguments of a command are cut out of the error, and the callers name only the file or the call. The fields that decide:
 
-**The run** (`dist/patrol.js`) is started by launchd every minute (label `com.squadrant.patrol`), with a lock against two at once and a limit of two minutes. It goes where the daemon goes: installed beside the registered daemon by `ensureDaemon` and `heal daemon`, removed with the switch, never from an isolated config. It is loaded again only for another program, label or log path: the PATH it has is kept, so that another terminal does not end a run in the middle. In order it:
+| Field | Means |
+|---|---|
+| `first: true` | a fault at the first time: something is lost, a file of ours is damaged, or it can be told only once per process, day or outage |
+| `first` left out | an error named like a crash (`TypeError`, `SyntaxError`, …) at once, all else at the third time within 24 hours |
+| `first: false` | the third time, whatever the error is called: an answer of another program that cannot be parsed, a file somebody may be writing |
+| `outside: true` | the call left this Mac. The run drops it when the network, a rate limit, a 5xx or our own time-out was the reason; a wrong token or a bad request stays a fault. Never for a local socket or cmux |
+| `once: "<key>"` | told once an hour for this key, over all processes: for what every command, hook and run meets again |
 
-1. **Keeps the daemon running.** Silent in two runs in a row: restart, at most twice per occurrence. Three starts in five minutes (not after an end somebody asked for: its own restart, one by hand, an update), or restarts that did not help: the operator gets a notice of macOS, which needs no daemon. Left alone: a daemon that is not registered in launchd, a machine that was asleep or off, an update or restart that is under way (the process itself runs `squadrant update|heal` or a global install of `squadrant`; the words in a shell line or a prompt do not count; after 15 minutes it no longer holds a restart back).
-   **Slow is not down.** A time-out from the same daemon process while the load is above 2 per core is no restart: one fault "the daemon answers too slowly: the machine is overloaded" with load, cores and process id. After 10 such runs in a row it counts as hanging, and a restarted one gets the same time again. Runs less than 45 seconds apart are one look. A run whose own timer fired more than 2 s late counts neither as silent nor as answered. Taking the last build back has its place (`RunDeps.daemon.takeBack`) and does nothing yet.
-2. **Collects**: the inbox; the planner's failure events (a start, a session, a step, a message or a chat message that failed; the same failure in the log is not counted a second time); `status/incidents.jsonl` (not sleep, not the network); new lines of the daemon log that look like a failure and match no known harmless shape (a delivery that worked, a pane that showed an error, GitHub offline or answering 5xx); how often the daemon started.
+`reportDamaged(area, file, error)` is the short form for a file of squadrant that is there and cannot be read or parsed. A missing file is no failure.
+
+**Every one of the 21 modules has a way to be seen failing.** `test/every-area-reports.test.ts` plants one failure in each, through the module's own code; a new name in `FAULT_AREAS` does not compile without one. Beside damaged files:
+
+| Module | What it tells |
+|---|---|
+| captains, crews | a restart that failed, a session, playbook or handoff that a captain did not get back |
+| gate | the permission check that crashed, a deny rule that cannot be read, a permission signal that got lost |
+| plugin-control | what fails in the module inside Claude (it posts an event `fault` to the control socket), a request that was picked up and never answered, a socket that does not open |
+| agents | a session state of Claude that squadrant does not know, an answer that cannot be parsed |
+| cmux | a call that failed although cmux runs, a text that was not put into a pane |
+| github | a topic the reactor could not read for 30 minutes, in the words of its log line, so that both are one fault |
+| telegram | a message that was refused, another program that reads the bot's messages |
+| router | it did not start, the use of a model could not be counted |
+| knowledge | the rules or the style for a session could not be looked up |
+| documents | the daily look failed, a damaged catalog |
+| dashboard | a tab that throws, a page server that stops by itself, a script error in an open page (`POST /fault`, behind the checks of an action) |
+| config | a config that cannot be read or saved, an entry under `projects` that is no project |
+| update | an update that failed after it began, with the network up |
+
+**A catch that says nothing says why** (`test/silent-failures.test.ts`). A handler (`catch`, `.catch(…)`, the second argument of `.then(…)`) must throw, pass the error on, tell it (`reportFault`, a log line, an error answer), or carry the comment `harmless: <reason>` with at least three words, inside it or on the line above. Looking at the error only to decide is not enough. The test run fails with the file and line of a new one. Covered: `packages/` and `plugin/hooks/`, without tests; scripts of web pages live in strings and are covered by the script error of the page.
+
+**An entry under `projects` that is `null` or no object** is left out when the config is loaded, told as a fault, and kept in the file when it is saved.
+
+Told since the first part: the last catch of every command (a programming or system error only; a plain sentence is an answer, not a fault; a hook stays fail-open and every error counts, a wrong argument is none, such as damaged JSON or a file name that does not exist; a signal lost because the daemon was away for a moment is one record for all of them, and counts at the third time), the hooks, the daemon's crash handlers and failed requests, and the places that lost a message, a report or a record without a word.
+
+**The run** is started by launchd every minute (label `com.squadrant.patrol`), with a lock against two at once and a limit of two minutes. What runs is [a copy of its own](#patrols-own-copy) of `dist/patrol.js`, `<stateRoot>/patrol/own/patrol.mjs`. The job goes where the daemon goes: installed with the registered daemon by `ensureDaemon` and `heal daemon`, removed with the switch, never from an isolated config. It is loaded again only for another program, label or log path: the PATH it has is kept, so that another terminal does not end a run in the middle. In order it:
+
+1. **Keeps the daemon running.** Silent in two runs in a row: restart, at most twice per occurrence. Three starts in five minutes (not after an end somebody asked for: its own restart, one by hand, an update), or restarts that did not help: the last update is [taken back](#taking-a-build-back) when there was one within 24 hours; otherwise, or when that did not help either, the operator gets a notice of macOS, which needs no daemon. Left alone: a daemon that is not registered in launchd, a machine that was asleep or off, an update or restart that is under way (the process itself runs `squadrant update|heal` or a global install of `squadrant`; the words in a shell line or a prompt do not count; after 15 minutes it no longer holds a restart back).
+   **Slow is not down.** A time-out from the same daemon process while the load is above 2 per core is no restart: one fault "the daemon answers too slowly: the machine is overloaded" with load, cores and process id. After 10 such runs in a row it counts as hanging, and a restarted one gets the same time again. Runs less than 45 seconds apart are one look. A run whose own timer fired more than 2 s late counts neither as silent nor as answered.
+2. **Collects**: the inbox; the planner's failure events (a start, a session, a message or a chat message that failed, a step that broke, a card that is stuck or parked; the same failure in the log is not counted a second time); `status/incidents.jsonl` (not sleep, not the network); new lines of the daemon log that look like a failure and match no known harmless shape (a delivery that worked, a pane that showed an error, GitHub offline or answering 5xx); **lines that repeat** without a word of failure, counted by their shape for 24 hours from the first one: a repair by squadrant (`restart-trigger`, repaired, rewrote, registered or installed again) 20 times is a fault, as a repair that repeats repairs nothing, and any other line 500 times is worth a look; how often the daemon started.
 3. **Every 30 minutes** (`defaults.patrolEveryMinutes`), or at once on "Run now", looks for [hanging cards](#hanging-cards) and for hung crews of projects without the commander: at work with no sign of life for an hour (process and conversation checked), or a question open for 30 minutes. What a script cannot solve there goes to that project's captain, once per hang. After a sleep nothing is told before an awake hour (30 minutes for a question); only the first run of a new installation looks back. **Without a network** it is the same: the agents can do nothing, so hanging work is not looked for until a name can be looked up again, and the time without it does not count. The rest goes on, as it needs no network: the daemon is kept running and faults are collected (errors that only say the network is away are none).
+
+4. **Follows develop**, on a develop build only: [below](#this-mac-follows-develop).
 
 The daemon watches the run: none for 10 minutes while the machine was awake, and it starts it once more and records a fault. It does so only where the job is registered.
 
-**A fault** is one record per fingerprint (module, kind of error, function; ids, paths and numbers removed), with the newest ten occurrences as evidence. A crash, a lost message, a lost report or a failed step counts at once; anything else at the third time within 24 hours and is only `seen` before that. Never a fault: the machine asleep or offline, the model API, rate limits, a feature that is off, a wrong argument, a red test. The words decide this only for text that Patrol reads (events, incidents, log lines), never for a lost message or for what code, a person or an agent reported: a daemon that crashed on `ECONNRESET` crashed. A step before review or of Done that broke is a fault at once; one that said no to the work (review findings, a conflict, red checks) is none. States: `seen`, `fault`, `repaired` (by script), `ignored` (comes back when the count doubles and grows by three). The lists show open faults always and closed ones of the chosen days (30 at most); a search looks at all days and gives the newest 50. A run that finds nothing writes no record, starts no session and sends no message.
+**A fault** is one record per fingerprint (module, kind of error, function; ids, paths and numbers removed), with the newest ten occurrences as evidence. A crash, a lost message, a lost report, a failed step and what can only be told once counts at once; anything else at the third time within 24 hours and is only `seen` before that. Never a fault: the machine asleep or offline, the model API, rate limits, a feature that is off, a wrong argument, a red test. The words decide this only for text that Patrol reads (events, incidents, log lines), never for a lost message or for what code, a person or an agent reported: a daemon that crashed on `ECONNRESET` crashed. States: `seen`, `fault`, `look` (worth a look: `"cards"` for a refusal on many cards, `"line"` for a line that repeats), `repaired` (by script), `ignored` (comes back when the count doubles and grows by three). The lists show open faults always and closed ones of the chosen days (30 at most); a search looks at all days and gives the newest 50. A run that finds nothing writes no record, starts no session and sends no message.
 
-**CLI and MCP.** `squadrant patrol on|off|status|list|show <fault>|report "<what>"|run|ignore <fault> "<why>"|set every <minutes>`; the reading ones take `--json`. The MCP tools `patrol_status` and `patrol_do` are given to commanders and captains. Every session may read, report and run; ignoring is the commander's, a captain's or the operator's; the switch and the limit are the operator's, or the commander's with the operator's words. An agent sees evidence of its own project in full, and of another project only the module, the kind and the times; naming another project changes nothing. A line of the daemon's log may name any project, so an agent gets only its module, kind and times too, and an error that belongs to no project without its message. These rights come from the session's environment (its project, without one, from its directory), like the planner's: they guard against mistakes, not against a hostile process.
+**A gate or a step that says no is no fault.** Patrol lists what is broken or stuck, not the steps before review doing their job:
 
-**The tab** "Patrol" of `dashboard --web` shows the watched modules, the faults with their evidence, a search and a time filter, "Run now", the switch and the limit.
+| What happened | Where it shows |
+|---|---|
+| The local gate or a step says no and the session is told | the card's history only |
+| A step or the gate breaks by itself, also when the session goes on after it | a fault at once: "Wait for CI failed: not done after 30 min" |
+| The steps stop and the card stands still (the fourth failure in a row, a session that could not be told or never reported its step) | a fault at once: "a card is stuck: … did not pass". Not a blocker of a review that waits for the operator (`decision` on the event): the review did its work |
+| Automatic mode parks a card, also for a question only the operator can answer | a fault at once: "a card was parked: …". None when the steps had stopped (listed as stuck) or a patrol parked it (listed as hanging). A card the operator or the commander puts aside is none |
+| The same refusal on 3 different cards within 7 days | `look`: worth a look, as our instructions or the gate may be wrong. Never a fault and not in the count of open faults |
+
+The daemon says which it was, on the event itself (`packages/core/src/planner/refused.ts`): `step` (its name), `broke` (what broke, in words) and `said` (what it said no to, one entry per thing). **Broke by itself** means: the time limit, a signal, a command that could not be started, an exit code of 126 or more, "The review was not made", `gh` without a login or without the right (HTTP 401, 403, 404), and any error around the step that is not one of squadrant's own refusals. Every other exit code is a refusal. The model API, the network or GitHub being away stays no fault. An event of an older daemon has none of these facts and is not counted. **The same refusal** is what the gate named, up to its first full stop or colon, or a step's name with the last line it printed, without ids, paths and numbers. A card counts once, for 7 days from the last time it heard it; a step whose words say that the network, GitHub or the model API was away does not count. Patrol remembers them in its run state (500 at most) and forgets them when it is switched off.
+
+**CLI and MCP.** `squadrant patrol on|off|status|list|show <fault>|report "<what>"|run|ignore <fault> "<why>"|heal <fault>|same <fault> <ticket or card>|set every <minutes>|set healers <n>|set per-day <n>|set updates on|off|back [--yes]`, and for a healer `cause` and `tell-commander`; all take `--json`. The MCP tools `patrol_status` and `patrol_do` are given to commanders and captains. Every session may read, report and run; ignoring a fault, asking for its healer (`heal`) and joining it to a ticket or card (`same`) are the commander's, a captain's or the operator's; the switch, the limits, updating by itself and going back are the operator's, or the commander's with the operator's words. A healer reads all of the fault it was started for. Any other agent sees evidence of its own project in full, and of another project only the module, the kind and the times; naming another project changes nothing. A line of the daemon's log may name any project, so an agent gets only its module, kind and times too, and an error that belongs to no project without its message. These rights come from the session's environment (its project, without one, from its directory), like the planner's: they guard against mistakes, not against a hostile process.
+
+**The tab** "Patrol" of `dashboard --web` shows all 21 modules; the build this Mac runs, whether it follows develop, waits or stopped, and the way back; in boxes what waits for the operator, with the answers (accept the plan, do not fix: the same door as the board); what Patrol is on, with the way of each fault (Cause, Ticket, Plan, Fix, Merged, On this Mac) and why no healer starts now; what is healed, repaired by script, worth a look or ignored; one fault with its cause, fix, how to undo it, ticket, card, evidence and history, and "Heal this next"; a search and a time filter, "Run now", the switch, the limits and the dangerous list. A card opens from there on the board, and the "Patrol" badge of a card opens its fault. Where nothing is healed (below) it shows the faults alone.
+
+### Health and `squadrant heal`
+
+What squadrant knows about its own health lives in `@squadrant/patrol` too; the daemon and the CLI use it from there. Nothing of this depends on the switch: `heal` and the status files work with Patrol off.
+
+| File in `packages/patrol/src/` | What it does |
+|---|---|
+| `health.ts` | captain, delivery and crew as alive, stale, gone or stopped |
+| `health-view.ts` | "Service Health" in `squadrant doctor` and `status --detailed` |
+| `heal-command.ts` | `squadrant heal status`, `daemon`, `captain`. The options and what reaches out (launchd, the socket, Claude's sessions) stay in `cli/src/commands/heal.ts` |
+| `status-observer.ts`, `suspensions.ts`, `probe-error.ts` | the [status files](#status-files-and-status-config-1112-p1-status-file), the sleep clock, the class of an error in a pane |
+| `exit-marker.ts`, `down-notice.ts` | how the last daemon ended, and the notice "daemon was down …" to the captains when it was away for more than a minute |
+
+### Healing a fault
+
+The run only collects. The daemon (`packages/core/src/planner/heal.ts`, the rules in `@squadrant/patrol`) gives each fault one card and one healer: a captain in its own worktree, in the project squadrant itself is developed in (its `package.json` is named `squadrant`, with the commander on). Without such a project faults are shown and nothing is healed. It is the same on Manual and on Automatic.
+
+**A healer starts** for an open fault, and for one that a script repaired when it was the daemon that was restarted or the same repair was needed a second time. Not for `seen` and `look`, not for a card that is stuck or was parked (the operator is asked on that card already), and not for the card of a healer that hangs. "Heal this next" asks for any fault that is not ignored. It waits, and the tab and `patrol status` say why, while:
+
+| Reason | Limit |
+|---|---|
+| another healer is at work | `defaults.patrolHealers`, 1 (1 to 3). One whose card waits for the operator is not at work. A lost session, an open dialog or a start that failed holds the place until the rules for [hanging cards](#hanging-cards) solved it; when they cannot, the card is parked, on Manual too |
+| healers were started today | `defaults.patrolHealsPerDay`, 5 (0 to 20; 0: nothing is healed). Every one that started counts, whatever came of it and whoever asked |
+| the machine is full or overloaded, there is no network, the model API is in trouble, or the project's workspace is not open | the limit of sessions of [Automatic](#the-mode-who-decides); load above 2 per core; two sessions that failed on the API within 10 minutes hold new ones back for 30 |
+
+Order: asked for, then the daemon, then crews, captains, planner and done steps, then messages and hooks, then the rest; oldest first. A healer takes the next free place before a card of a goal does.
+
+**What it does.** Its card has the words of the fault, where the evidence is and the rules; the title is only `Fault f-…: <module>`, as the branch name comes from it. It looks for the same problem elsewhere, finds the cause with a failing test, and reports it: `squadrant patrol cause <fault> --is <kind> --title "…" --file <text>`.
+
+| `--is` | What follows |
+|---|---|
+| `found` | the daemon creates the ticket (or comments on the one that `same` joined), and the healer plans |
+| `not-found`, `not-ours` | the ticket says so; the card waits for the operator, and nothing is changed |
+| `no-fault` | no ticket; the card ends, and this fault starts no healer again unless somebody asks |
+| `fixed-already --commit <sha>` | taken only when the commit is in the base branch and not in the build that runs here; the card ends, and the fault is only counted until this machine has it |
+
+Then `report.plan-ready` with exactly one of `safe` and `danger`, each with its reason.
+
+**A fault joined to a card.** `squadrant patrol same <fault> <card>` hands the fault to that card: it shows as *solved elsewhere*, and no healer starts for it. This needs a card that somebody works on. A card in the backlog that is not being started is refused, and a healer goes on with its own. When a joined card later goes back to the backlog or is dropped, or is done and the fault happens again, the fault is open again and gets a healer.
+
+**Who decides.** Patrol accepts a plan its healer calls safe, and says done only when it accepted that plan itself, verify was green, the changed files hit nothing of the dangerous list, and a fresh agent reviewed exactly this commit and called it safe too. The door holds this (`fault-card.ts`), for cards Patrol made and no others, and records it as `{ role: "daemon", via: "patrol" }`, never as the operator's word. Everything else waits for the operator and says why. As soon as they decide something about a fix (accept or change its plan, send it back, edit or merge the card, write to its session while it waits), it is theirs, and Patrol accepts and ends nothing there.
+
+**The dangerous list** (`danger.ts`; one hit is enough): 1 deletes or rewrites the operator's data or how it is stored; 2 changes who may approve or allow something; 3 touches how Patrol decides, how squadrant updates, or how the daemon is registered and started; 4 publishes, releases, force-pushes, spends money or handles secrets; 5 changes how something is meant to look or work; 6 adds a dependency; 7 no failing test or repeatable check proves the fix; 8 more than 300 changed lines without tests. The daemon checks 1 to 4, 6 and 8 by whole files and added lines. **A source file that nobody has looked at asks too** (rule 2): only files on the plain list there, which show, read, measure or put into words, and tests and documents for people go through. So a gap costs a question and never an approval. Text for agents (`plugin/`, `templates/`, `AGENTS.md`, `CLAUDE.md`), scripts and the build ask as well. The reviewer is asked all eight and reads the whole fix every time. Add a new file to the plain list only after reading it: it decides nothing, starts no agent, holds no secret, and changes no settings or data of the operator (squadrant's own state and a page it makes itself are fine). A test looks through the plain files for the words of approving, launchd, a secret, saving the config and restarting the daemon.
+
+**Nothing private leaves the machine** (`clean.ts`). The text of a ticket is checked before it is created, and the branch name, every commit and the text of the pull request before the first step of `done.yaml` runs, so before any push: tokens, home folders, mail addresses, names of the other registered projects and their groups (not one that is also a file or folder of the repository). What is found is named, and nothing is published. It knows shapes and names, not every private fact.
+
+**When it does not work out.** A healer that gives up, or a step that fails for the fourth time in a row, ends the first attempt: Patrol sends the card back once. After the second one the card waits. A failure that only says that the network, GitHub or the model API was away is tried again after 10 minutes, three times per attempt, and counts as none. A merge that fails goes back to the healer like any step; the fourth time in a row, or cut off by a daemon that stopped, it is the operator's, as it may have merged.
+
+**A card put back in the backlog.** When you move a healer's card to the backlog, nobody works on the fault: it *waits for you*, not *being fixed*, until you start the card again or drop it (dropped, the fault reads *left as it is*).
+
+**After the merge** a ticket that Patrol made is closed with the pull request named; one that was there before gets a comment. The fault is *healed* when the build that runs here has the fix and 24 hours passed without it. If it happens again with the fix in place, the ticket and the card are open again and the card waits for the operator. With an older build it is only counted, and a fix whose build was taken back waits for the next one. How the build gets here: [this Mac follows develop](#this-mac-follows-develop).
+
+**Who hears what.** The operator gets a notice only for a card that waits for them. The commander hears when a healer starts for a fault that hurts a card at work or after Patrol restarted the daemon, and what a healer sends it (`squadrant patrol tell-commander`). The report of a day is `~/squadrant/patrol/<date>.md`: every fix with its cause, what was fixed (the healer's first finished report of that attempt; a later report may only say why it is sent again), pull request and how to undo it, what waits, what a script repaired, what was installed on this Mac or taken back, what is open, and one line for the month. A day without anything writes none, and the morning message has a short part.
+
+The record of a healing is `<stateRoot>/patrol/heals/<fault>.json`, written only by the daemon (the fault's own record only by the run and `ignore`); `patrol/healing.json` says why none starts now.
+
+### This Mac follows develop
+
+**Who.** The installed version says so; there is no setting for it. A develop build (`<version>-dev.g<commit>`, from one `squadrant update --develop`) that npm installed follows develop. A release never updates itself: `squadrant update --to <version>` ends it. With pnpm or yarn the version is in the path of the install, so it cannot be swapped: there the command by hand works as before. Off: `squadrant patrol set updates off` (`defaults.patrolUpdates`), or the switch in the tab. Patrol off: no updates either.
+
+**When** (`packages/patrol/src/update.ts`). The run asks GitHub for the newest commit every 5 minutes, unless there is no network, the daemon does not answer, the machine is overloaded or an update is under way. For a new one it starts `squadrant update --develop --auto` in a process of its own (log: `<stateRoot>/logs/update.log`), which [builds it and swaps it in](#the-newest-develop-without-a-release-1373):
+
+| The new build | What happens |
+|---|---|
+| has the same daemon: `dist/squadrantd.js` and the packages it needs are equal | installed at once, also with live crews. No restart; the dashboard is started again |
+| changes the daemon | waits until no crew is live, no step before review or of Done runs, and the last restart for an update is 4 hours ago. Then all merges so far go in at once, with one restart |
+| waits for a day | the operator gets one notice, with what is in the way |
+| does not build or cannot be installed | tried again after an hour, three times at most; a newer commit is tried at once. A fault `update` |
+| does not answer within 15 s of the restart | the build before is put back, see below |
+
+A crew is live with a sign of life in the last 30 minutes. One in `review`, which only waits for somebody to look, does not count, whatever its agent: nothing runs in it, its record is on disk and its messages wait in the mailbox. A codex thread ends with the daemon's app-server; the daemon attaches it again at its start when the crew showed life in the last 10 minutes, and otherwise when a message for it arrives. An opencode or claude crew runs in its own pane, which a restart does not touch.
+
+The tab of a Codex crew (`squadrant crew attach`) lives through the restart. The daemon ends the tab's connection before it stops the app-server, and waits up to 2 seconds for lines that are on their way to codex; any other connection still open after 2 more seconds is cut, so nothing holds the exit. The tab keeps each typed line until the daemon confirms that codex took it: what was typed while there was no daemon, or never confirmed, is sent in order once the tab is attached again. A line codex did not take is shown with the reason. A question or approval that was open does not live through the restart: the tab forgets it, so the next ordinary line is said to codex. An answer names its request, also one from a gate, and is refused when that request is no longer the open one (the daemon numbers requests itself, because codex starts its numbers again in each app-server). After 60 seconds without a daemon the tab gives up and prints what was not sent. Not kept: an answer codex was still writing, and Ctrl-C.
+
+#### Taking a build back
+
+The build before stays as a whole folder beside the installed one (`node_modules/.squadrant-previous`), so going back needs neither npm nor a network. Patrol does it by itself when the daemon keeps crashing or restarts did not help, and the last update is less than 24 hours old. Then:
+
+- the daemon runs the build before, and the operator gets a notice;
+- a fault `update` has both versions, and gets a healer like any other;
+- **nothing is updated any more** until the operator says so: "Update again" in the tab or `squadrant patrol set updates on`. The commit that was taken back is never installed again by itself. Back on a release, `squadrant update --develop` is the way to follow develop again;
+- when the build before does not run either, the usual notice comes and nothing older is tried.
+
+By hand: `squadrant patrol back`, or "Go back to …" in the tab, whatever the age of the update. It asks first when the restart interrupts something. `<stateRoot>/patrol/update.json` holds what was looked up, what waits, the last update and a stop.
+
+#### Patrol's own copy
+
+launchd runs `<stateRoot>/patrol/own/patrol.mjs`, not the file in the installed package. So a build that breaks Patrol is still seen, and taken back, by the copy of before. `dist/patrol.js` is one bundle with every npm package in it, so that the copy runs alone. A missing copy is made with the job; after that the run replaces it itself, when the installed build ran 10 minutes without trouble (the daemon answered in every run, and no start that nobody asked for) and its `patrol.js` got through a trial run in an empty state of its own. One that fails the trial is a fault, and the copy stays.
 
 **macOS only:** the run is a launchd job. On another system nothing starts it, so only `squadrant patrol run` collects and looks for hanging work.
 
 ## Dev daemon (`squadrant dev`, #1046)
 
-A dev state never reaches the machine's daemon: its Patrol run has no daemon job unless `SQUADRANT_PATROL_DAEMON_LABEL` names one, writes its notices to `patrol/notices.log`, and `dev up` installs no launchd job. `SQUADRANT_PATROL_LABEL` makes a dev daemon watch a test job.
+A dev state never reaches the machine's daemon: its Patrol run has no daemon job unless `SQUADRANT_PATROL_DAEMON_LABEL` names one, writes its notices to `patrol/notices.log`, and `dev up` installs no launchd job. `SQUADRANT_PATROL_LABEL` makes a dev daemon watch a test job. For a test install that updates itself, `SQUADRANT_DEVELOP_REPO` names another repository as develop; only an isolated state reads it.
 
 Live-check a branch build on a dev daemon. Never `npm i -g <branch tgz> && squadrant heal daemon` for a branch test: that restarts the production daemon every captain and crew depends on (9 of 12 restarts on 2026-10-26).
 
@@ -1795,6 +2033,7 @@ squadrant dev down                                    # kill it, delete everythi
 - The daemon writes its hooks to `<config dir>/claude-settings.json`, seeded once from `~/.claude/settings.json` (read-only) so plugins, permissions and env carry over. It never writes `~/.claude/settings.json` (#1046). It is not the production daemon, so the worktree guard lets it run a worktree `dist/`, and it skips the legacy-state seed and the opencode skills sync.
 - The CLI skips the runtime sync into `~/.config/squadrant`, the opencode skills projection, the entry skills link in `~/.claude/skills`, the config version stamp and `ensureDaemon` (launchd). `projects add`/`config` never kickstart launchd, and `heal daemon`/`heal captain` refuse.
 - Claude captains and crews launch with `SQUADRANT_CONFIG` (and `PATH` with `bin/` when the shim exists) in their env, plus `--setting-sources project,local --settings <config dir>/claude-settings.json --mcp-config <squadrant server>`. Dropping the `user` source is what hides the production hooks. It also drops user-scope MCP servers, which is why the squadrant server is passed back explicitly. Routed backends (`direct`/`proxy`) are refused under an isolated config: both need the one `--settings` slot.
+- **Peer sockets (#1404).** `/tmp/cc-socks` is one folder for the whole machine, so the socket of a captain, side session or thread also carries a tag: the first 6 characters of the sha1 of the config folder (`isolatedTag()` in `@squadrant/core`). A captain's is `squadrant-dev-<tag>-captain-<project>.sock`. So a dev daemon with a project of the same name never writes into the real session, and its captain starts while the real one runs. Paths under the default config carry no tag. A session launched before this change has to be launched again under its dev daemon.
 - **Trust (#1090).** `dev up` pre-trusts the throwaway project in `~/.claude.json` (`projects[<path>].hasTrustDialogAccepted: true`, both the `/var/…` and resolved `/private/var/…` spellings), and `launch` re-asserts it right before the captain boots, because every running Claude Code session rewrites that shared file. Crew worktrees inherit it from the project. `dev down` prunes every entry under the root. Before this fix nothing pre-trusted the project, so the captain opened on the folder-trust dialog every time (crews only got past it because spawn answers the panel).
 - **Crew brief folder (#1138).** A Claude crew gets its brief via `--add-dir=<stateRoot>/<project>/<taskId>/brief`, a new folder per task, and Claude Code 2.1.326 asks "Is this a directory you created or one you trust?" for each unseen `--add-dir` folder, which blocked every crew before its first turn. `squadrant crew spawn` (CLI side, so it works on a global install with no daemon restart) now pre-trusts squadrant's state root once in `~/.claude.json` (`projects[<stateRoot>].hasTrustDialogAccepted`, both path spellings); trust is inherited by everything under it, so no per-task entry is added. The write is one atomic read-modify-write that keeps every other key, and a failure only warns. Under a dev daemon the state root sits inside the dev root, so `dev down` prunes it.
 - **Launch lines (#1090).** A launch line typed into a fresh shell is cut at the pty's 1024-byte canonical limit, and a crew line (`cd … && env … claude --settings … --mcp-config … --add-dir …`) exceeds it on a long root like the default `$TMPDIR/squadrant-dev`. Any captain, crew or side-session line over 700 bytes is written to a 0600 file under `<state dir>/launch/` and a short `eval "$(cat <file> && rm -f <file>)"` is typed instead (`boundedLaunchLine` in `@squadrant/core`): the shell runs the identical text, and the file is gone as soon as it is read. Shorter lines are typed unchanged.
@@ -1849,15 +2088,21 @@ Every notice points at `squadrant update`. A dev or linked checkout gets the sam
 `squadrant update --develop` is for the owner of squadrant, who wants merged work on their own machine at once. Users wait for the release on npm. It builds from `develop` and no other branch; an unmerged branch is tested on a [dev daemon](#dev-daemon-squadrant-dev-1046). It needs `git` and `pnpm`, asks nothing, and publishes nothing.
 
 1. Looks up the newest commit on `develop`. When that commit is installed already it says so and stops, with exit code 0.
-2. Refuses like `squadrant update`: on a dev, linked or git checkout, and while a crew is live, unless `--force`. Crews are checked again after the build.
+2. Refuses on a dev, linked or git checkout.
 3. Builds that commit in a clone of its own, `<state root>/_develop/source/`. No checkout or worktree of yours is touched.
 4. Runs the new CLI and daemon file once, under an isolated config.
-5. Packs the build as `<version>-dev.g<commit>`, for example `0.49.0-dev.g4f74d16f`. That is what `squadrant --version` and the daemon log show. The installed copy is packed too, for going back. Both files stay in `<state root>/_develop/builds/` until the next run.
-6. Installs it, checks the version, restarts the daemon and waits up to 15 s for an answer.
+5. Packs the build as `<version>-dev.g<commit>`, for example `0.49.0-dev.g4f74d16f`. That is what `squadrant --version` and the daemon log show. The package stays in `<state root>/_develop/builds/` until the next run.
+6. Installs it with npm beside the live folder (`node_modules/.squadrant-next`) and compares the daemon of both. **Only when the new build changes the daemon** it needs a restart, and then it refuses while a crew is live or a step of a card runs, unless `--force`.
+7. Swaps the folders: the live one becomes `node_modules/.squadrant-previous`, the new one takes its place. Between the two renames the folder is missing for about a tenth of a millisecond; `npm i -g` leaves the command away for about half a second, in which hooks of live sessions fail.
+8. Checks the version. With another daemon it restarts it through launchd and waits up to 15 s for an answer.
 
-A failure up to step 5 changes nothing. When step 6 fails, the build that ran before is installed again and the daemon restarted, and the command ends with exit code 1.
+A failure up to step 6 changes nothing. When step 8 fails, the build that ran before is swapped back and the daemon restarted, nothing is updated by itself any more, and the command ends with exit code 1.
 
-Back to the release: `squadrant update --to <version>`; the command prints the line. When a higher version is released the usual notice appears, and `squadrant update` moves back to releases. `--develop` does not go with `--to` or `--check`.
+**With pnpm or yarn** the folder cannot be swapped: it refuses with a live crew before it builds and again after, packs the installed copy too, installs with the package manager, always restarts the daemon, and installs the packed copy again when that fails.
+
+**From then on this Mac follows develop** by itself: [Patrol](#this-mac-follows-develop) runs this command after each merge. Back to the build before: `squadrant patrol back`.
+
+Back to the release: `squadrant update --to <version>`; the command prints the line. That also ends following develop. When a higher version is released the usual notice appears, and `squadrant update` moves back to releases. `--develop` does not go with `--to` or `--check`.
 
 ## Reactor (opt-in)
 
@@ -2053,7 +2298,7 @@ Squadrant never moves the operator's cmux focus. A spawn that runs while the ope
 
 ## Context meter & rollover suggestions (#1015)
 
-Squadrant measures live context for captains and crews and **suggests** a rollover at the right moment. It never types `/compact` on its own, and it never compacts a session because its context grew: suggestions and warnings only, the operator or captain decides (profile `prof.never-auto-compact`). Two exceptions: a task's captain is compacted when the operator [accepts its plan](#the-captain-rolls-over-when-its-plan-is-accepted-1320), and a commander, whose context holds nothing the records do not, is compacted at the points below and before a [patrol](#the-patrol) wakes it.
+Squadrant measures live context for captains and crews and **suggests** a rollover at the right moment. It never types `/compact` on its own. For a captain without a task and for a crew outside the planner there are suggestions and warnings only; the operator or captain decides. squadrant compacts by itself: the session of a card when the operator [accepts its plan](#the-captain-rolls-over-when-its-plan-is-accepted-1320), [before the findings of a review and at a safe point while it works](#sessions-of-cards-are-compacted-while-they-work-t86), and a commander, whose context holds nothing the records do not, is compacted at the points below and before a [patrol](#the-patrol) wakes it.
 
 **Meter.** `{ tokens, windowTokens?, pct?, measuredAt }` or `unknown`, from `@squadrant/core` (`context-meter.ts`).
 
@@ -2114,6 +2359,37 @@ A captain that wants to reuse a crew whose context has grown can compact it firs
 - **Cancel.** `squadrant crew compact <project> <crew> --cancel` drops a queued compact and releases the `crew send` hold (daemon `crew-compact-cancel`); it does nothing if none is queued.
 - **Plugin path (#1245).** When the session's in-session module answers, the daemon hands it the compact instead of typing it; see [Claude plugin control](#claude-plugin-control-1243).
 - **Code:** `packages/core/src/daemon/crew-compact.ts` (daemon), `packages/cli/src/lib/crew-compact.ts` (CLI request + wait).
+
+### Tool signals
+
+A hook that runs on every tool call costs a process each time. Most of them refuse nothing: they say that a crew is alive, keep the captain's busy mark fresh, or look up the project rules for a file that was read. The [module in the session](#claude-plugin-control-1243) does that without a process (`plugin/hooks/register.ts`, `tool-signals.ts`): it posts the start and the end of a tool call to `POST /v1/tool` on the control socket, and the daemon runs the same functions as the hooks (`packages/core/src/plugin-control/tools.ts`). The answer to the end of a Read carries the rules for its file; the module adds them to the result and waits for them one second at most.
+
+**Safety stays in a hook process.** Claude goes on without a module that does not load, so nothing that may refuse a call depends on it. `pre-tool-use` always runs for `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `mcp__squadrant__crew_signal_*`, `CronCreate`, `ScheduleWakeup` (a prompt the session schedules) and `AskUserQuestion` (the captain's open question).
+
+| Hook | For | Leaves at once when the module reports |
+|---|---|---|
+| `PreToolUse` `pre-tool-use` | the tools above | never |
+| `PreToolUse` `tool-start` | every other tool, crews and captains only | yes |
+| `PostToolUse` `post-tool-use` | `Read` | yes |
+| `PostToolUse` `crew _hook` (a crew's own) | `Grep`, `Glob`, `Bash`, `Edit`, `Write`, `NotebookEdit` | yes |
+| `PostToolUse` `crew _hook` (a crew's own) | what the module does not hear | never |
+| `PostToolUseFailure` `tool-failed` / `post-tool-failure` | the module's tools / every other one | yes / never |
+
+The module hears the end of those named built-in tools only. A `tool.call` hook that may match a web fetch, a web search or an MCP tool turns off its running in the background and its live output.
+
+**The mark.** The daemon keeps an empty file for each session whose module reports its tools, `<stateRoot>/plugin-control/tools/<task id or pane key>`. The hooks above look for it in the shell (`moduleGuard`, `packages/shared/src/lib/tool-signals.ts`) and leave before node starts. Without the file they work as they always did, so there is nothing to decide at launch:
+
+- It is written once the daemon heard the start **and** the end of a tool call, not at the hello: a module whose hooks Claude skips never gets one.
+- It is removed when a tool hook of the module fails (until the next hello of a session of that name), within 5 s when `pluginControl` is switched off, at a new hello, and at the start and the stop of the daemon. A module that stopped answering loses it after 30 to 60 s: the daemon first waits for the poll that is open. Until then its signals and rules are missing; the stall limit of a tool is 10 minutes.
+- A swap back to an older build removes the marks too, because that build does not know them.
+
+A Claude session of squadrant that starts and whose module says no hello within 30 s is a fault in Patrol, area `plugin-control`. Not when no session has said one since the daemon started (a Claude from before modules), and not for a `claude` that a session runs itself while its own module answers.
+
+Two rules for a hook in the module that only looks: it has **no `.catch`**, and it is registered after the hooks of the pane threads. When a hook beneath fails, the engine also asks the `.catch` of the hook around it, and a `next(e)` there would drop the other one's refusal. `plugin/tests/tool-signals.test.ts` holds this in Claude's own test host (`claude plugin test plugin`).
+
+A background session has the environment of another one and no module (#1266): its hooks never look for the mark. Rules that arrive after the second a Read waits go with the next Read.
+
+Limits: a `claude` that a crew starts itself has the crew's environment, so its hooks see the crew's mark and stay silent. While the daemon is down, a session with a mark gets no rules after a Read. A session that is no crew, captain or task has no module and no mark, and keeps the rules hook.
 
 ### Claude plugin control (#1243)
 
@@ -2219,7 +2495,7 @@ The server is registered once at user scope, so every Claude session on the mach
 
 `side send` (and the MCP `side_send`) and the `thread park <project> <id>` request are captain → session messages. They used to be a raw paste + Enter, which the session saw as the operator typing. Now (`deliverToSession`, `packages/core/src/session-delivery.ts`):
 
-1. **Peer channel first.** A claude side session or thread is launched with a socket path squadrant pins at spawn (`--messaging-socket-path /tmp/cc-socks/squadrant-<side|thread>-<hash of project + name|id>.sock`; the same trick as the captain's and crews'; a hash because a unix socket path is capped near 104 bytes). The message goes through the same `ClaudePeerChannel` as `crew send` (same `@captain-<project>` envelope and receipt), so the session sees `› Message from @captain-<project>: …`, a `<cross-session-message>`, not a user turn. Pinning was chosen over a registry lookup by launch name: the path is derivable from the project and name alone, needs no registry read, and cannot match another session.
+1. **Peer channel first.** A claude side session or thread is launched with a socket path squadrant pins at spawn (`--messaging-socket-path /tmp/cc-socks/squadrant-<side|thread>-<hash of project + name|id>.sock`, under an isolated config with the root's tag in the hash too; the same trick as the captain's and crews'; a hash because a unix socket path is capped near 104 bytes). The message goes through the same `ClaudePeerChannel` as `crew send` (same `@captain-<project>` envelope and receipt), so the session sees `› Message from @captain-<project>: …`, a `<cross-session-message>`, not a user turn. Pinning was chosen over a registry lookup by launch name: the path is derivable from the project and name alone, needs no registry read, and cannot match another session.
 2. **Pinned means peer only.** The pin is recorded at spawn (side: a `socket` file next to `init.md`; thread: `socketPinned` on the thread record). A pinned session whose socket does not accept the message (claude exited and removed its socket, or the operator denied it / it expired) **fails**: `not delivered: the session is no longer running … Relaunch it (thread resume / side spawn)`. The pane is never touched: after a clean `/exit` the tab is a bare shell and a paste would execute the message as shell commands.
 3. **Pane fallback only for unpinned sessions** (non-claude, or launched before #1096): the message goes through the #1087 confirmed-submit chokepoint (`confirmedSendToPane`: draft guard, paste → settle → Enter → confirm). If that does not confirm (draft in the box, open dialog, submit stranded) the command fails (`not delivered: …`, exit 1; `isError` over MCP). It never reports a paste it could not confirm.
 4. The success line names the path: `✔ Sent to <project>:<name> (peer channel, accepted)` / `(pane, submit confirmed)`. `accepted` (the line says `no turn observed yet` when claude's silent accept was not confirmed), `queued` (session mid-turn) both mean the message reached the session; neither is retried and neither touches the pane. A message that is `held` (waiting for approval in that session) is an error: not delivered (#1266).
@@ -2294,6 +2570,46 @@ The captain coordinates crews; deep discussion with the operator happens in a **
 - **Risk-map** `.squadrant/risk-map.json`: `{ "entries": [{ "glob", "tier": "high"|"med"|"low", "invariants"?: [], "requiredSteps"?: [] }] }`. Globs support `**`, `*`, `?`. `squadrant verify risk [--base develop] [--repo <path>]` prints `{ label, files, invariants, requiredSteps }` as JSON (label = highest tier touched; low when nothing matches; `invariants` is always an array of `{ file, glob, invariant }`, one per invariant of each high entry matching a changed file, `[]` when none). Evidence records `riskLabel`, and every `requiredSteps` name of a touched high entry must exist in `verify.json` as a required step, else verify fails (meta-check `required-step`). This repo's map and gate config are the reference example.
 - **Crew signal gate** `verifyGate: "off" | "warn" | "refuse"` (default `warn`). `squadrant crew signal done|review` (CLI and the `squadrant mcp` `crew_signal_*` tools, so every agent) looks up `.squadrant/evidence/<HEAD sha>.json` in the crew worktree and gets one of: **GREEN** (`green:true`, no `metaFailures`, clean tree), **RED**, **STALE** (evidence exists only for other commits), **MISSING**. Under `warn` a non-green verdict prints a warning with the `squadrant verify` command and the signal still goes through; under `refuse` the signal is rejected (nothing is emitted; commit, run `squadrant verify`, signal again); `off` skips the check. A repo with no `.squadrant/verify.json` or no declared steps is always skipped. `blocked` and `failed` are never gated. Layering: built-in `warn` → global `defaults.verifyGate` in `config.json` → per-project `~/.config/squadrant/projects/<name>.json` key `verifyGate`; an invalid value is ignored (never silently `off`). Crew templates tell crews to run `squadrant verify` at HEAD before signaling; the captain's review gate checks evidence SHA == branch head before any merge ask.
 
+## Test slots
+
+Several sessions that run tests or builds at the same time fill the CPU: each vitest alone starts up to one worker per core. So heavy commands of all sessions on the machine wait for one of a few **slots** (2). On by default, for every project, in squadrant's own Claude sessions.
+
+**What is heavy:** the tools `vitest` and `tsc`, and every script called `test`, `build`, `typecheck` or `lint`, also with a suffix (`test:unit`), in a workspace run (`pnpm -r test`) or given to another tool (`playwright test`). It makes no difference who starts it: `make test` that calls `pnpm test` is caught too. **Not heavy:** installs and other work of the package manager itself, watch mode, `--help` and `--version`, and a run that names one to three test files and nothing else (`vitest run a.test.ts`), which uses about one core per file.
+
+**What a session sees.** With a free slot, nothing. Else one line on stderr says what runs and how many are ahead. After 90 seconds the command stops with **exit code 75** without having run, because an agent's own time limit would end it soon after. To wait as long as needed, start it in the background with `SQUADRANT_SLOT_WAIT=0` in front; the messages say so. [`squadrant verify`](#local-verify-and-evidence-1136) sets that for its steps, so a busy machine is never recorded as a failed test. Everything else is passed on unchanged: arguments, output, exit code and Ctrl-C.
+
+**Limits inside a slot:** `pnpm` runs 2 packages at a time (`npm_config_workspace_concurrency`), and a `vitest` that is called directly gets `--maxWorkers=4`. Both only where nobody chose a number: not when the caller, the project's vitest config or its `.npmrc` / `pnpm-workspace.yaml` says something about it, not when the vitest config comes from another file or package, and not when the command may run vitest in another folder (`pnpm --filter`, `yarn workspace`), because the config cannot be read safely then. `VITEST_MAX_WORKERS` is never set: it also overrides `fileParallelism: false`, which suites that share a database need. A vitest that pnpm starts inside a package still chooses its own number of workers.
+
+**Priority.** Each project is `high`, `normal` or `low`; all start at `normal`.
+
+- A higher level goes first, and within a level who came first.
+- The highest level that is set may use every slot. All projects below it share one, so they never hold the others. With only a `low` set, `normal` is the highest.
+- A command that has waited 10 minutes goes next, whatever its level, in any slot.
+- A run that has started is never paused or slowed: a test that is stopped for a few seconds fails with a timeout.
+
+**Settings**, `defaults.heavy` in `config.json`. They change with `squadrant slots set`, in the box "Test slots" in System > Live of the [dashboard](#web-dashboard), or in a chat through the skill `set-slots` (on the operator's word only). Commands that wait already follow a change.
+
+| Key | Unset | Meaning |
+|---|---|---|
+| `mode` | `"on"` | `"off"`: heavy commands start at once, in every session. Switched on again, it reaches sessions that started meanwhile at their next start |
+| `slots` | `2` | heavy commands at once (`SQUADRANT_HEAVY_MAX` wins over it) |
+| `workers` | `4` | the `--maxWorkers` above |
+| `priority` | `{}` | projects that are not normal, such as `{ "web": "high", "docs": "low" }` |
+| `commands` | see above | the list of heavy tools and scripts; what you write replaces it. Only in the file |
+
+**How it works.** [`shims/`](../shims) is copied to `~/.config/squadrant/shims/` by the runtime sync, which also makes a link to `_shim` for `pnpm`, `npm`, `npx`, `yarn`, `vitest` and `tsc`. The session-start hook puts that folder first on PATH through Claude's `CLAUDE_ENV_FILE`, and names the project and the session (`packages/cli/src/lib/shims-on-path.ts`). `_shim` finds the real tool and asks `slot.mjs` if the command is heavy. `slot.mjs` keeps one file per slot and per waiting command in `<stateRoot>/heavy-slots/`:
+
+- A slot is taken by a hard link, which is made with its content in one step or not at all.
+- It stays taken while the wrapper or the command it started lives. So a `kill -9` of the wrapper alone frees nothing while its tests run on, and a slot whose processes are both gone is given to one waiting command only. A number that the system gave to a newer process does not count as the holder.
+- `SQUADRANT_SLOT` is set inside, so a script that calls another one takes no second slot.
+- When the queue itself fails, the command runs without a slot and says so.
+
+A [dev daemon](#dev-daemon-squadrant-dev-1046) has slots of its own, because its settings and state are its own.
+
+This repo's own `npm test` calls `slot.mjs` directly, so it takes a slot from any terminal, without the 90 seconds.
+
+**Not covered:** other terminals of yours, commands the daemon runs itself (the steps of a Done workflow), a tool called by its path (`node_modules/.bin/vitest`), and agents other than Claude. `command -v yarn` finds the shim in a session also when yarn is not installed; running it then says "command not found" as usual.
+
 ## Human review guide (#1012, v2 #1136)
 
 `squadrant:human-review-guide` (`plugin/skills/human-review-guide/`, `/squadrant:human-review-guide` in any session) gives the operator a local, interactive review page for a PR. Machine gates run first; the human reviews **core logic only**, and how much attention a PR gets depends on its risk tier (`squadrant verify risk`, see the risk-map above).
@@ -2306,14 +2622,25 @@ The captain coordinates crews; deep discussion with the operator happens in a **
 
 ## Live-check skill (#1082)
 
-`squadrant:live-check` (`plugin/skills/live-check/`) guides an agent to build a live-check tool that fits a project, then to run and improve it. It ships no runner.
+`squadrant:live-check` (`plugin/skills/live-check/`) guides an agent to build a live-check tool that fits a project, then to run and improve it. It ships no runner, only the page every live check ends in and a helper that fills it.
 
 - **Two phases.** It first asks "is the tool set up here?" from a list of six checks. If not, the agent answers nine questions, shows a one-page tool plan and waits for a yes before building. If so, it goes straight to running the check.
 - **Tokens.** A plain process drives the product and writes everything to files; the session reads FAIL lines and a totals line. A judged check goes to a small session on a cheap model.
-- **What a tool writes.** `log.md`, `review.html` (from the skill's versioned template, one JSON data block), and the numbers of each run in `metrics.json` and `runs.jsonl`.
-- **Files.** `SKILL.md`, `contract.md`, `metrics.md`, `templates/`, `CREDITS.md`. Design: [docs/specs/2026-12-22-live-check-skill-design.md](specs/2026-12-22-live-check-skill-design.md).
+- **What a tool writes.** `log.md`, `review.html` (from the skill's versioned template, one JSON data block, with the pictures and the log inside), and the numbers of each run in `metrics.json` and `runs.jsonl`.
+- **Files.** `SKILL.md`, `contract.md`, `metrics.md`, `checks.mjs`, `templates/`, `CREDITS.md`. Design: [docs/specs/2026-12-22-live-check-skill-design.md](specs/2026-12-22-live-check-skill-design.md).
 
-Claude crews load the smaller `plugin-crew` dir, which does not include this skill; a crew that should follow it is pointed at the files.
+The skill is in `CREW_SKILLS`, so a crew that checks a whole goal can load it.
+
+### One page per live check
+
+Every live check, of one card or of a whole goal, ends in one `review.html` in the folder of the run. "Finished" is refused without it ([the local gate](#what-finished-needs-the-local-gate)).
+
+- **`squadrant live-check page <folder>`** makes it from `<folder>/review.json`: title, build, result, how it was run, the checks with their status, what was seen and picture names, defects, what is not covered. `--help` shows the format; the skill explains it. The command needs no daemon.
+- **Everything is inside the file**, pictures and logs too, because the board and the Documents tab show a page in a sandbox without the folder beside it. Every `.md` file of the folder is added as a log, other files when they are named. A picture no check names is shown under "Other pictures" and counts as no check.
+- **It opens** from the card's "live check" link, from the Documents tab (the run's folder opens its `review.html`) and from disk.
+- **It refuses**, naming everything at once: no title, build, result or checks; an unknown status; a picture or file that is not in the folder; a FAIL without expected and found; a page over 60 MB (the board serves up to 64).
+- **`checks.mjs`** in the skill is for a check script. It runs the checks one at a time and writes `review.json`, with the console, the requests, the server's log lines and the steps of each check (200 lines of a kind at most, values that look like a token or password blanked). A failed expectation is a FAIL; any other error is UNSURE, as the step broke. With a Playwright `page`, or without a browser.
+- **The page** has the result on top, then what needs your eyes (or everything, when nothing does), OK and Concern for each check and "Copy my feedback". A passed check without a picture is one line. "Debug details" is off when the page opens. Marks are kept by the browser only for a page opened from disk; from the board they are lost on reload, so copy the feedback first.
 
 ## Config
 

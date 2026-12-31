@@ -12,7 +12,7 @@ describe("integration: daemon restart mid-task (success criterion)", () => {
 
   // #139: an interactive crew whose cmux pane is PROVABLY gone is terminalized
   // (cancelled) on daemon restart — never oscillated to 'stalled' (which fired
-  // false CREW STALLED on every restart) and never fabricated to 'done'.
+  // false stall on every restart) and never fabricated to 'done'.
   it("interactive orphan with a GONE surface → cancelled on daemon restart (no false done/stalled)", async () => {
     dir = mkdtempSync(join(tmpdir(), "cp-int-"));
     const sock = join(dir, "c.sock");
@@ -37,7 +37,7 @@ describe("integration: daemon restart mid-task (success criterion)", () => {
 
     const st: any = await pollStatus(sock, "t1", (s) => s.state === "cancelled");
     expect(st.state).toBe("cancelled");        // terminalized, not oscillated
-    expect(st.state).not.toBe("stalled");      // never re-emits CREW STALLED
+    expect(st.state).not.toBe("stalled");      // never false-stalled
     expect(st.state).not.toBe("done");         // never fabricated success
   });
 

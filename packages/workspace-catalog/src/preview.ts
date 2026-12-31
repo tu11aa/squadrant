@@ -82,6 +82,6 @@ export function preview(item: Item): Preview {
     const para = PROSE.has(ext) ? paragraph(body) : null;
     return { head, ...(para ? { para } : {}) };
   } catch {
-    return {}; // gone or unreadable since the last scan
+    return {}; // harmless: gone or unreadable since the last scan
   }
 }

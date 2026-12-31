@@ -5,12 +5,14 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runHeadless } from "@squadrant/agents";
-import { answerText, cardDigest, notMade, planReviewPrompt, planReviewResult, readCrewResumeInfo, type PlanReviewResult, reviewedBy, reviewerFor, type ReviewBefore, reviewPrompt, reviewResult, splitDiff, stillPassed, type TaskReviewResult } from "@squadrant/core";
-import { loadConfig, resolveRoleEnv, type PlannerCard, type PlannerLastReview, type RoleAssignment, type SquadrantConfig } from "@squadrant/shared";
+import { answerText, blockersOf, cardDigest, doubtPrompt, notMade, openOf, planReviewPrompt, planReviewResult, readCrewResumeInfo, type PlanReviewResult, readReview, reviewedBy, reviewerFor, type ReviewBefore, reviewPrompt, reviewResult, roundsOf, splitDiff, stillPassed, takeDoubts, type TaskReviewResult } from "@squadrant/core";
+import { loadConfig, resolveRoleEnv, type PlannerCard, type RoleAssignment, type SquadrantConfig } from "@squadrant/shared";
 import { plannerBoard } from "./planner-client.js";
 
 /** Under the step's 20 minutes, so that the step says why it stopped. */
 const AGENT_MS = 18 * 60_000;
+/** With less than this left the second agent is not asked. */
+const DOUBT_MS = 2 * 60_000;
 /** That many agents read one large diff at the same time; a larger one is not reviewed. */
 const MAX_PARTS = 8;
 
@@ -43,9 +45,10 @@ function builderOf(t: PlannerCard, project: string, d: ReviewDeps): RoleAssignme
 
 /**
  * What the review reads. The whole work; or, when an earlier review read it up to a commit that is still in the branch,
- * only the files of this work that changed since (t65). After a rebase that commit is gone, and everything is read again.
+ * only the files of this work that changed since (t65). After a rebase that commit is gone, and everything is read again,
+ * as for `whole`. What the reviews before found goes along either way (t86).
  */
-function diffOf(cwd: string, base: string, sha: string, last: PlannerLastReview | undefined, card: string): { diff: string; before?: ReviewBefore } {
+function diffOf(cwd: string, base: string, sha: string, t: PlannerCard, card: string, whole: boolean): { diff: string; before?: ReviewBefore } {
   const run = (dir: string, a: string[]) => execFileSync("git", ["-C", dir, "-c", "core.quotepath=off", "--literal-pathspecs", ...a], { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
   const root = run(cwd, ["rev-parse", "--show-toplevel"]).trim(); // paths are named from here
   const git = (...a: string[]) => run(root, a);
@@ -53,14 +56,22 @@ function diffOf(cwd: string, base: string, sha: string, last: PlannerLastReview 
   const names = (range: string) => git("diff", "--name-only", "--no-renames", "-z", range).split("\0").filter(Boolean);
   // The base as the remote has it, when there is one.
   let ref = base;
-  try { git("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`); ref = `origin/${base}`; } catch { /* no remote */ }
-  try { if (last) git("merge-base", "--is-ancestor", last.sha, sha); } catch { last = undefined; }
+  try { git("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`); ref = `origin/${base}`; } catch { /* harmless: no such branch on the remote; the local one is used */ }
+  const last = t.lastReview;
   if (!last) return { diff: diff(`${ref}...${sha}`) };
+  try { git("merge-base", "--is-ancestor", last.sha, sha); } catch { /* harmless: the last review was of other commits, so all is read */ whole = true; }
+  const rounds = roundsOf(t);
+  const before = {
+    sha: last.sha, notes: last.notes, cardChanged: last.card !== card, open: openOf(rounds),
+    // The fixed ones too: another old place of one is named as a case of it.
+    settled: rounds.findings.filter((f) => f.state !== "open"),
+  };
+  if (whole) return { diff: diff(`${ref}...${sha}`), before: { ...before, gone: [], whole } };
   const own = new Set(names(`${ref}...${sha}`));
   const files = names(`${last.sha}..${sha}`).filter((f) => own.has(f));
   return {
     diff: files.length ? diff(`${last.sha}..${sha}`, files) : "",
-    before: { sha: last.sha, findings: last.findings, notes: last.notes, gone: names(`${ref}...${last.sha}`).filter((f) => !own.has(f)), cardChanged: last.card !== card },
+    before: { ...before, gone: names(`${ref}...${last.sha}`).filter((f) => !own.has(f)) },
   };
 }
 
@@ -69,7 +80,7 @@ function planOf(t: PlannerCard): string | undefined {
   if (!t.plan) return undefined;
   let file = "";
   // A plan that cannot be read is reviewed without.
-  if (t.plan.path) try { file = readFileSync(resolve(t.holder?.cwd ?? "/", t.plan.path), "utf-8"); } catch { /* gone */ }
+  if (t.plan.path) try { file = readFileSync(resolve(t.holder?.cwd ?? "/", t.plan.path), "utf-8"); } catch { /* harmless: the plan is gone, and the review reads the card alone */ }
   return [t.plan.note, file].filter(Boolean).join("\n\n") || undefined;
 }
 
@@ -93,7 +104,7 @@ async function ask(prompt: string, role: RoleAssignment, d: ReviewDeps, stop?: A
   return answer;
 }
 
-const cardOf = (t: PlannerCard) => ({ id: t.id, title: t.title, text: t.text, doneWhen: t.doneWhen, unsure: t.unsure, decided: t.decided });
+const cardOf = (t: PlannerCard) => ({ id: t.id, title: t.title, text: t.text, doneWhen: t.doneWhen, unsure: t.unsure, decided: t.decided, ...(t.fault ? { fault: true } : {}) });
 /** One fresh agent per prompt, at the same time. When one gives no answer, the others are ended too. */
 async function review(prompts: string[], t: PlannerCard, project: string, d: ReviewDeps): Promise<{ answers: string[]; by: string }> {
   const builder = builderOf(t, project, d);
@@ -120,9 +131,10 @@ export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResu
   try {
     const t = await d.card(project, id);
     if (!t) return notMade(`there is no task ${id} in ${project}`);
-    const digest = cardDigest(t);
-    const { diff, before } = diffOf(d.cwd, base, sha, t.lastReview, digest);
-    if (before && !diff && !before.gone.length && !before.findings.length && !before.cardChanged) return stillPassed(before, digest);
+    const digest = cardDigest(t), until = Date.now() + (d.timeoutMs ?? AGENT_MS);
+    // Whether a fix of Patrol's is safe is a question about all of it, so all of it is read each time.
+    const { diff, before } = diffOf(d.cwd, base, sha, t, digest, !!t.fault);
+    if (before && !before.whole && !diff && !before.gone.length && !before.open.length && !before.cardChanged) return stillPassed(before, digest);
     const parts = splitDiff(diff);
     if (parts.length > MAX_PARTS) return notMade(`the diff is too large, ${diff.length} characters in ${parts.length} parts, and at most ${MAX_PARTS} are read. Split the work, or ask the operator`);
     const card = { ...cardOf(t), plan: planOf(t) };
@@ -131,7 +143,21 @@ export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResu
       ...(parts.length > 1 ? { part: { n: i + 1, of: parts.length, others: parts.flatMap((o) => (o === p ? [] : o.files)) } } : {}),
     }));
     const { answers, by } = await review(prompts, t, project, d);
-    return reviewResult(answers, by, digest);
+    const open = before?.open ?? [];
+    const said = readReview(answers, by, digest, { fault: !!t.fault, open });
+    if ("code" in said) return said;
+    if (before && !before.whole) said.since = before.sha;
+    // t86: a blocker can stop the card, so a second fresh agent tries to disprove it. Without an answer it stands.
+    const blockers = blockersOf(said, open), left = until - Date.now();
+    if (blockers.length && left >= Math.min(DOUBT_MS, d.timeoutMs ?? DOUBT_MS)) {
+      try {
+        const second = await review([doubtPrompt({ card, base, tag: randomBytes(6).toString("hex"), blockers })], t, project, { ...d, timeoutMs: left });
+        takeDoubts(second.answers[0], blockers);
+      } catch (e) {
+        console.error(`The second agent, which looks at the blockers again, gave no answer, so they stand: ${(e as Error).message}`);
+      }
+    }
+    return reviewResult(said, open);
   } catch (e) {
     return notMade((e as Error).message);
   }

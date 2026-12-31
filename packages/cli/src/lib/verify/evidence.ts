@@ -43,7 +43,7 @@ export function ensureEvidenceIgnored(repo: string): void {
   try {
     git(repo, ["check-ignore", "-q", `${EVIDENCE_DIR}/x.json`]);
     return;
-  } catch { /* not ignored yet */ }
+  } catch { /* harmless: not ignored yet */ }
   const exclude = path.resolve(repo, git(repo, ["rev-parse", "--git-path", "info/exclude"]));
   const cur = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
   fs.mkdirSync(path.dirname(exclude), { recursive: true });

@@ -1,12 +1,15 @@
 // The dashboard's Patrol tab. Everything it reads and does is handed in by the CLI host.
-import type { DashboardPanel, Fault, PanelActResult, PanelResponse, PanelSummary } from "@squadrant/shared";
+import type { DashboardPanel, PanelActResult, PanelResponse, PanelSummary } from "@squadrant/shared";
+import { undoOf } from "./heal-report.js";
+import type { HealedFault } from "./heals.js";
 import type { ListQuery } from "./list.js";
 import { renderPatrolPage } from "./page.js";
+import { updateSays } from "./update.js";
 import type { PatrolStatus, SeenFault } from "./view.js";
 
 export interface PatrolPanelDeps {
   status(): PatrolStatus;
-  list(q: ListQuery): Fault[];
+  list(q: ListQuery): HealedFault[];
   fault(id: string): SeenFault;
   /** The operator's own click. */
   act(action: string, input: Record<string, unknown>): Promise<PanelActResult>;
@@ -20,9 +23,12 @@ function summary(s: PatrolStatus): PanelSummary {
   const broken = s.areas.filter((a) => a.open);
   return {
     level: s.open ? "attention" : "ok",
-    ...(s.open ? { badge: s.open } : {}),
+    // With healers only what waits for the operator is counted; without them every open fault is theirs.
+    ...((s.healing?.project ? s.waits : s.open) ? { badge: s.healing?.project ? s.waits : s.open } : {}),
     lines: [
       s.open ? `${s.open} open fault${s.open === 1 ? "" : "s"}: ${broken.map((a) => a.area).join(", ")}` : "No open fault.",
+      ...(s.waits ? [`${s.waits} wait${s.waits === 1 ? "s" : ""} for you.`] : []),
+      ...(s.update?.is === "stopped" ? ["An update was taken back, and updating is stopped."] : []),
       ...(s.lastRun ? [] : ["No run yet."]),
     ],
   };
@@ -43,10 +49,14 @@ export function createPatrolPanel(d: PatrolPanelDeps): DashboardPanel {
           ...(day("from") ? { from: day("from")! } : {}), ...(day("to") ? { to: day("to")! } : {}),
           ...(query.get("search") ? { search: query.get("search")! } : {}),
         };
-        return json({ status: d.status(), faults: d.list(q) });
+        const status = d.status();
+        return json({ status, faults: d.list(q), ...(status.update ? { mac: updateSays(status.update, Date.now()) } : {}) });
       }
       if (path.startsWith("fault/")) {
-        try { return json(d.fault(path.slice("fault/".length))); } catch { return null; }
+        try {
+          const f = d.fault(path.slice("fault/".length));
+          return json(f.fault.heal?.merged && !f.fault.heal.end ? { ...f, undo: undoOf(f.fault.heal) } : f);
+        } catch { /* harmless: no such fault, and the reader gets a 404 */ return null; }
       }
       return null;
     },

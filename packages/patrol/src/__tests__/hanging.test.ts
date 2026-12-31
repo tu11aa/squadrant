@@ -23,6 +23,14 @@ const causes = (tasks: PlannerCard[], mode?: PlannerMode, facts: PatrolFacts = {
 const facts = (f: PatrolFacts["cards"][string], awakeSince?: number): PatrolFacts => ({ cards: { "alpha/t1": f }, ...(awakeSince ? { awakeSince } : {}) });
 
 describe("what a patrol finds", () => {
+  it("a captain that left a question of its crew open for 30 minutes, also while another crew works", () => {
+    const asked = card({ id: "t2", parent: "t1", light: "needs", question: { text: "which db?", askedAt: ago(30), for: "captain" } });
+    const found = findings(board([captain(), asked, card({ id: "t3", parent: "t1", light: "working" })]), { cards: {} }, NOW);
+    expect(found).toEqual([expect.objectContaining({ task: "t1", cause: "no-report", says: "its turn ended, and a question of its crew t2 is open for over 30 minutes" })]);
+    // A captain in the middle of a turn may be about to answer.
+    expect(causes([captain({ light: "working" }), asked])).toEqual([]);
+  });
+
   it("a session that ended its turn with nothing reported, crews too", () => {
     expect(causes([card()])).toEqual(["t1 no-report"]);
     expect(causes([captain()])).toEqual(["t1 no-report"]);
@@ -131,6 +139,14 @@ describe("what is not a finding", () => {
     expect(causes([captain(), card({ id: "t2", parent: "t1", finished: { note: "n", at: ago(9), for: "captain" } })])).toEqual(["t1 no-report"]);
   });
 
+  it("a captain whose crew asked it something less than 30 minutes ago, or asked the operator", () => {
+    const asked = (min: number, who: "captain" | "operator") => card({ id: "t2", parent: "t1", light: "needs", question: { text: "which db?", askedAt: ago(min), for: who } });
+    expect(causes([captain(), asked(29, "captain")])).toEqual([]);
+    expect(causes([captain(), asked(300, "operator")])).toEqual([]);
+    // The Mac woke ten minutes ago: nobody could answer before.
+    expect(causes([captain(), asked(300, "captain")], "manual", { cards: {}, awakeSince: ago(10) })).toEqual([]);
+  });
+
   it("a session with a background task or a wakeup, or a message on its way", () => {
     expect(causes([card({ turn: { at: ago(5), waits: true } })])).toEqual([]);
     expect(causes([card()], "manual", facts({ background: true }))).toEqual([]);
@@ -148,6 +164,15 @@ describe("what is not a finding", () => {
     expect(causes([card()], "automatic")).toEqual([]);
     expect(causes([card({ goalId: "g1" })], "automatic", { cards: {} }, { goals: [goal] })).toEqual(["t1 no-report"]);
     expect(causes([captain({ goalId: "g1" }), card({ id: "t2", parent: "t1", goalId: "g1" })], "automatic", { cards: {} }, { goals: [goal] })).toEqual(["t1 no-report", "t2 no-report"]);
+  });
+});
+
+describe("a healer's card (t58)", () => {
+  const fault = { id: "f-1a2b3c4d5e", attempt: 1 };
+  it("is looked at on Automatic too, though it belongs to no goal, and so are its crews", () => {
+    expect(causes([card({ fault, light: "closed" })], "automatic")).toEqual(["t1 session-gone"]);
+    expect(causes([card({ fault, light: "closed" })])).toEqual(["t1 session-gone"]);
+    expect(causes([captain({ fault }), card({ id: "t2", parent: "t1" })], "automatic")).toContain("t2 no-report");
   });
 });
 

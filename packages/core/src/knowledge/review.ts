@@ -9,6 +9,7 @@ import matter from "gray-matter";
 import {
   type KnowledgeSourceEntry, type Rule, type RuleAnchors, type RuleDecision, type RuleDecisionVerdict,
   type RuleFrontmatter, type RuleModality, type SquadrantConfig,
+  reportDamaged,
 } from "@squadrant/shared";
 import { appendAudit, type AuditEvent, type AuditSink } from "./audit.js";
 import { computeAnchor, type AnchorCache } from "./anchor.js";
@@ -74,7 +75,7 @@ export interface Escalation {
 export const escalationsFile = (kbRoot: string) => path.join(kbRoot, "escalations.json");
 
 export function readEscalations(kbRoot: string): Escalation[] {
-  try { return (JSON.parse(fs.readFileSync(escalationsFile(kbRoot), "utf8")) as { items: Escalation[] }).items; } catch { return []; }
+  try { return (JSON.parse(fs.readFileSync(escalationsFile(kbRoot), "utf8")) as { items: Escalation[] }).items; } catch (e) { reportDamaged("knowledge", escalationsFile(kbRoot), e); return []; }
 }
 export function writeEscalations(kbRoot: string, items: Escalation[]): void {
   fs.mkdirSync(kbRoot, { recursive: true });
@@ -103,17 +104,17 @@ export interface GitSeam {
 const git = (root: string, args: string[]): string => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 export const realGit: GitSeam = {
   lastCommit(root, files) {
-    try { const [rev, date] = git(root, ["log", "-1", "--format=%H%x09%cI", "--", ...files]).split("\t"); return rev && date ? { rev, date } : null; } catch { return null; }
+    try { const [rev, date] = git(root, ["log", "-1", "--format=%H%x09%cI", "--", ...files]).split("\t"); return rev && date ? { rev, date } : null; } catch { /* harmless: no repository, so there is no commit to name */ return null; }
   },
   changedSince(root, files, since) {
-    try { return git(root, ["log", "--since", since, "--format=%H", "--", ...files]) !== ""; } catch { return false; }
+    try { return git(root, ["log", "--since", since, "--format=%H", "--", ...files]) !== ""; } catch { /* harmless: no repository, so nothing is known to have changed */ return false; }
   },
   docDate(file) {
     try {
       const d = git(path.dirname(file), ["log", "-1", "--format=%cI", "--", path.basename(file)]);
       if (d) return d;
-    } catch { /* not a repo */ }
-    try { return fs.statSync(file).mtime.toISOString(); } catch { return null; }
+    } catch { /* harmless: no repository; the date of the file is used */ }
+    try { return fs.statSync(file).mtime.toISOString(); } catch { /* harmless: the file is gone, so it has no date */ return null; }
   },
 };
 

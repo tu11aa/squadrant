@@ -18,7 +18,7 @@ export interface RunOptions {
 
 export function mergeBase(repo: string, base: string): string | null {
   for (const ref of [`origin/${base}`, base]) {
-    try { return git(repo, ["merge-base", ref, "HEAD"]); } catch { /* try next */ }
+    try { return git(repo, ["merge-base", ref, "HEAD"]); } catch { /* harmless: no such ref; the next one is tried */ }
   }
   return null;
 }
@@ -46,7 +46,8 @@ export function runVerify(opts: RunOptions): { evidence: Evidence; file: string 
       log(`▶ ${step.name}: ${step.command}`);
       const reportFile = path.join(tmp, `report-${i}.json`);
       const t0 = Date.now();
-      const r = spawnSync(step.command, { cwd: repo, shell: true, stdio: "inherit", env: { ...process.env, SQUADRANT_VERIFY_JSON: reportFile } });
+      // SQUADRANT_SLOT_WAIT: a busy machine must not be recorded as a failed step, so it waits for a test slot without a limit.
+      const r = spawnSync(step.command, { cwd: repo, shell: true, stdio: "inherit", env: { ...process.env, SQUADRANT_VERIFY_JSON: reportFile, SQUADRANT_SLOT_WAIT: "0" } });
       const parsed = step.parse === "json" && fs.existsSync(reportFile) ? parseJsonReport(fs.readFileSync(reportFile, "utf8")) : null;
       const required = step.required !== false;
       steps.push({ name: step.name, command: step.command, kind: step.kind, required, exitCode: r.status ?? 1, durationMs: Date.now() - t0, counts: parsed?.counts ?? null });

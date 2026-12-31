@@ -1,7 +1,7 @@
 // #1298: how the CLI, the MCP server and the hooks talk to the planner: who is asking, and the requests.
 import { loadConfig, stateRoot, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerReply, type PlannerTask } from "@squadrant/shared";
 import { CHECK_TIMEOUT_MS, keepHookEntry, resolveCurrentProject } from "@squadrant/core";
-import { squadrantdCall } from "../commands/crew-control.js";
+import { squadrantdCall } from "./squadrantd-call.js";
 
 /** Set on the CLI runs the daemon starts itself, so they do not report back what the daemon already records. */
 export const PLANNER_INTERNAL_ENV = "SQUADRANT_PLANNER_INTERNAL";
@@ -22,6 +22,10 @@ export function plannerActor(via: PlannerActor["via"], word?: string, env: NodeJ
   return { role: "operator", ...rest };
 }
 
+/** For a command that carries out a click in the dashboard, which is the operator's wherever `dashboard --web` was started: without what `plannerActor` knows a session by. */
+export const asOperator = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([k]) => !/^SQUADRANT_(?:CREW|PLANNER|SIDE|THREAD|ROLE|AGENT|COMMANDER)/.test(k) && !["CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "AI_AGENT"].includes(k)));
+
 export function plannerProject(given?: string): string {
   const p = given ?? process.env.SQUADRANT_SIDE_PROJECT ?? process.env.SQUADRANT_CREW_PROJECT ?? resolveCurrentProject(loadConfig());
   if (!p) throw new Error("could not tell the project from this directory; pass --project <name>");
@@ -36,7 +40,7 @@ type Call = (req: unknown, opts?: { timeoutMs?: number }) => Promise<unknown>;
 export async function notePlannerClosing(project: string, crewTaskId?: string): Promise<void> {
   if (!commanderOn(project)) return;
   keepHookEntry(stateRoot(), { project, ...(crewTaskId ? { crewTaskId } : {}), kind: "closing", at: Date.now() });
-  await squadrantdCall({ kind: "planner-inbox" }).catch(() => {});
+  await squadrantdCall({ kind: "planner-inbox" }).catch(() => { /* harmless: the entry is on disk, and the daemon looks by itself */ });
 }
 
 /** A card that was ended may be closing this crew's session and worktree right now; a resume goes after that. */
@@ -44,7 +48,7 @@ export async function waitForPlannerClosing(project: string, crewTaskId: string,
   if (!commanderOn(project)) return;
   // The daemon gives a closing 60 s.
   for (let waited = 0; waited < 90_000; waited += pollMs) {
-    const r = (await call({ kind: "planner-resume-wait", project, crewTaskId }).catch(() => undefined)) as { wait?: boolean } | undefined;
+    const r = (await call({ kind: "planner-resume-wait", project, crewTaskId }).catch(() => /* harmless: without the daemon there is nothing to wait for */ undefined)) as { wait?: boolean } | undefined;
     if (!r?.wait) return;
     await new Promise((done) => setTimeout(done, pollMs));
   }

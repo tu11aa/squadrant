@@ -11,7 +11,7 @@ import { findTranscript } from "@squadrant/agents";
 
 const h = vi.hoisted(() => ({ task: undefined as unknown, calls: [] as unknown[] }));
 vi.mock("../planner-client.js", async (orig) => ({ ...(await orig<object>()), plannerBrief: async () => ({ task: h.task, brief: "THE BRIEF" }) }));
-vi.mock("../../commands/crew-control.js", async (orig) => ({ ...(await orig<object>()), squadrantdCall: async (m: { kind: string }) => { h.calls.push(m); return { name: "ideas" }; } }));
+vi.mock("../squadrantd-call.js", async (orig) => ({ ...(await orig<object>()), squadrantdCall: async (m: { kind: string }) => { h.calls.push(m); return { name: "ideas" }; } }));
 const { folderNote, placeTaskSession, roleLaunchLine } = await import("../planner-session.js");
 const { joinLaunchLine, runCaptainJoin } = await import("../captain-join.js");
 const { mcpToolList } = await import("../captain-mcp-tools.js");

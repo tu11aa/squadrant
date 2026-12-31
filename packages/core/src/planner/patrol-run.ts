@@ -102,6 +102,8 @@ export function createPatrol(deps: PatrolDeps) {
         continue;
       }
       left.push({ task: f.task, cause: f.cause, says: f.says });
+      // A healer that no script can bring back must not hold the place of the next one: it waits for the operator, on Manual too.
+      if (store.get(project, f.task)?.fault) { park(f.task, `its healer hangs: ${f.says}`); done.push({ project, task: f.task, cause: f.cause, says: f.says, repaired: false }); continue; }
       done.push({ project, task: f.task, cause: f.cause, says: f.says, repaired: false });
       if (!before?.told && !(parks && unseen.has(f.task))) send.push({ f, tries: before?.n ?? 0 });
       // It looked, and the card still hangs: left like this it would hold its goal, and every goal behind it, for good.
@@ -152,7 +154,7 @@ export function createPatrol(deps: PatrolDeps) {
     facts: (): { projects: string[]; facts: PatrolFacts } => ({ projects: deps.projects(), facts: known(deps.projects()) }),
     /** What a run found, project by project; one run after the other. */
     found(reported: Finding[], looked?: PatrolFacts): Promise<PatrolDone[]> {
-      const next = running.catch(() => {}).then(async () => {
+      const next = running.catch(() => { /* harmless: whoever asked for that run got the failure */ }).then(async () => {
         const out: PatrolDone[] = [];
         for (const p of deps.projects()) out.push(...await apply(p, reported.filter((f) => f.project === p), looked));
         return out;

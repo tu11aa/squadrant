@@ -16,7 +16,7 @@ import { buildCaptainChannels } from "../lib/captain-channel-factory.js";
 
 /** #1179: true while a captain restart holds the project's delivery (false when the daemon can't say). */
 export async function captainRestarting(project: string, call: (req: unknown) => Promise<unknown> = (req) => sendRequest(DAEMON_SOCK_PATH, req, 2000)): Promise<boolean> {
-  try { return ((await call({ kind: "captain-hold", project })) as { reason?: unknown } | null)?.reason === "restart"; } catch { return false; }
+  try { return ((await call({ kind: "captain-hold", project })) as { reason?: unknown } | null)?.reason === "restart"; } catch { /* harmless: no answer means that no restart is known */ return false; }
 }
 
 /** Pure so it is testable without a socket. */

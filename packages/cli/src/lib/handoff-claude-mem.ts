@@ -36,7 +36,7 @@ function decisionText(row: DecisionRow): string {
       const parsed = JSON.parse(row.facts) as unknown;
       if (Array.isArray(parsed) && parsed.length > 0) return parsed.join("; ");
     } catch {
-      // fall through to narrative
+      // harmless: fall through to narrative
     }
   }
   return row.narrative ?? "";
@@ -56,6 +56,7 @@ export function queryClaudeMem(dbPath: string, project: string): ClaudeMemSummar
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
     db = new DatabaseSync(dbPath, { readOnly: true });
   } catch {
+    // harmless: claude-mem is not installed, so it has nothing to add
     return null;
   }
 
@@ -98,6 +99,7 @@ export function queryClaudeMem(dbPath: string, project: string): ClaudeMemSummar
       oldestCreatedAt,
     };
   } catch {
+    // harmless: another version of claude-mem; it has nothing to add
     return null;
   } finally {
     db.close();

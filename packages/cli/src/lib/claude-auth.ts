@@ -23,6 +23,7 @@ export function parseClaudeAuthStatus(raw: string): ClaudeAuthStatus | null {
   try {
     parsed = JSON.parse(raw);
   } catch {
+    // harmless: null becomes the reason that is shown
     return null;
   }
   if (typeof parsed !== "object" || parsed === null) return null;
@@ -55,6 +56,7 @@ export function detectClaudeAuth(probe: ClaudeAuthProbe = {}): ClaudeAuthStatus 
     const parsed = parseClaudeAuthStatus(run());
     return parsed ?? { authenticated: false, reason: "unreadable `claude auth status` output" };
   } catch {
+    // harmless: the reason is shown to the person
     return { authenticated: false, reason: "`claude auth status` unavailable" };
   }
 }

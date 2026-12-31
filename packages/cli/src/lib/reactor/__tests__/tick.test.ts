@@ -324,6 +324,8 @@ describe("runReactorTick health", () => {
     const all = w.sent.app.join("\n");
     expect(all.match(/cannot read acme\/core/g)).toHaveLength(1);
     expect(all).toMatch(/GitHub reactor cannot read acme\/core since \d\d:\d\d: HTTP 502/);
+    // GitHub's own outage is no fault of squadrant.
+    expect(existsSync(path.join(dir, "patrol"))).toBe(false);
     expect(all).toContain("app note");
     w.failing.delete("acme/core");
     w.clock = new Date(t0 + 42 * 60_000);
@@ -519,6 +521,11 @@ describe("runReactorTick environment (sleep / offline)", () => {
     expect(all(w)).toMatch(/cannot read its topics since \d\d:\d\d: gh not usable: gh: authentication required/);
     expect(existsSync(healthFile())).toBe(true);
     expect(JSON.parse(await fs.readFile(healthFile(), "utf8")).offline).toBeUndefined();
+    // Patrol hears of it once, in the words of the log line: one fault, not two.
+    const inbox = path.join(dir, "patrol", "inbox");
+    const told = await Promise.all((await fs.readdir(inbox)).map(async (f) => JSON.parse(await fs.readFile(path.join(inbox, f), "utf8"))));
+    expect(told).toMatchObject([{ area: "github", first: true, outside: true, what: "reactor:github: gh not usable: gh: authentication required" }]);
+    expect(w.logs).toContain(told[0].what);
   });
 
   it("rate limit never triggers the network check and still alerts at once", async () => {

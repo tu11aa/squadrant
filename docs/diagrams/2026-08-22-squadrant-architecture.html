@@ -105,7 +105,7 @@
         <!-- cli (root) -->
         <rect x="365" y="20" width="450" height="72" rx="10" fill="var(--panel)" stroke="var(--cli)" stroke-width="2.5"/>
         <text class="bt" x="590" y="46" text-anchor="middle" fill="var(--cli)">@squadrant/cli</text>
-        <text class="bs" x="590" y="64" text-anchor="middle">commands · bin entry (dist/index.js) · daemon host (dist/squadrantd.js)</text>
+        <text class="bs" x="590" y="64" text-anchor="middle">commands · bin (dist/index.js) · daemon (dist/squadrantd.js) · hooks (dist/hook.js)</text>
         <text class="bs" x="590" y="80" text-anchor="middle">root — depends on all other packages</text>
 
         <!-- edges: shared → core -->
@@ -240,6 +240,11 @@
         <text class="bs" x="415" y="116" text-anchor="middle">daemon process · squadrantd</text>
         <text class="bs" x="415" y="132" text-anchor="middle">entry: packages/cli/src/daemon-host.ts</text>
         <text class="bs" x="415" y="150" text-anchor="middle">inlines: core + shared</text>
+
+        <rect x="60" y="340" width="460" height="80" rx="8" fill="var(--panel)" stroke="var(--cli)" stroke-width="2"/>
+        <text class="chip" x="290" y="366" text-anchor="middle" fill="var(--cli)">dist/hook.js</text>
+        <text class="bs" x="290" y="386" text-anchor="middle">every Claude hook · one self-contained file (≈630 KB)</text>
+        <text class="bs" x="290" y="404" text-anchor="middle">entry: packages/cli/src/hook.ts · tool calls that need no check: the session's module, POST /v1/tool</text>
 
         <!-- Captain→Crew -->
         <rect x="620" y="20" width="530" height="380" rx="10" fill="var(--panel2)" stroke="var(--line)" stroke-width="1.5"/>

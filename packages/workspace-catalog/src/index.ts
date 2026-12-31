@@ -2,7 +2,7 @@ export * from "./types.js";
 export * from "./store.js";
 export * from "./kinds.js";
 export * from "./catalog.js";
-export * from "./kinds-change.js";
+export { applyKinds, checkKinds, kindsUse, tally, type KindsCheck, type Replace, type Tally } from "./kinds-change.js";
 export * from "./filing.js";
 export * from "./move.js";
 export * from "./turn.js";

@@ -18,13 +18,13 @@ function resolveBin(): string {
       const cfgBin: unknown = cfg.cmuxBin;
       if (typeof cfgBin === "string" && existsSync(cfgBin)) return cfgBin;
     }
-  } catch { /* config read is best-effort */ }
+  } catch { /* harmless: loadConfig tells of a damaged config; the other places are tried */ }
 
   // 3. PATH lookup
   try {
     const which = execFileSync("which", ["cmux"], { encoding: "utf-8" }).trim();
     if (which && existsSync(which)) return which;
-  } catch { /* not on PATH */ }
+  } catch { /* harmless: cmux is not on PATH, and the known places are tried */ }
 
   // 4. Fallback (backward compat for macOS .app install)
   return "/Applications/cmux.app/Contents/Resources/bin/cmux";

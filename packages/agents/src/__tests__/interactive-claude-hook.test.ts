@@ -21,14 +21,14 @@ describe("mapClaudeHookToEvent", () => {
   // mapping it to task.progress resumed a dead crew to 'working', which the
   // watchdog then false-stalled ~budget later. It maps to task.session.ended,
   // which the reducer terminalizes (→ cancelled). Only PostToolUse and
-  // SubagentStop count as resume-liveness.
+  // SubagentStop count as liveness.
   it("maps SessionEnd → task.session.ended (terminal, NOT liveness) (#139)", () => {
     const ev = mapClaudeHookToEvent("SessionEnd", { reason: "exit" }, TID);
     expect(ev).toEqual({ type: "task.session.ended", id: TID });
   });
 
   // PostToolUse fires after every tool call MID-turn, so it keeps the
-  // heartbeat fresh during long working turns (fixes false CREW STALLED).
+  // heartbeat fresh during long working turns (fixes false stall).
   // It must map to liveness, never a terminal state.
   it("maps PostToolUse → task.progress with note 'posttooluse' (mid-turn liveness, NOT terminal)", () => {
     const ev = mapClaudeHookToEvent("PostToolUse", { tool_name: "Bash" }, TID);

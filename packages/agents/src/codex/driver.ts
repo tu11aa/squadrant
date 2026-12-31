@@ -38,6 +38,8 @@ export interface DriverDeps {
   makeClient?: () => AppServerClient;
   /** Ingress into the daemon's event pipeline. */
   emit: (ev: ControlEvent) => void;
+  /** The task's record, to find the thread of a crew that an earlier daemon started. */
+  record?: (taskId: string) => (TaskRecord & { cwd?: string }) | undefined;
 }
 
 export class CodexInteractiveDriver {
@@ -52,8 +54,12 @@ export class CodexInteractiveDriver {
    * with "no thread for task" (issue #212).
    */
   private dispatchByTask = new Map<string, Promise<void>>();
-  /** taskId → last pending server-request {id, method} (for answer()) */
-  private serverRequestByTask = new Map<string, { id: number; method: string }>();
+  /** taskId → in-flight reattach: after a restart the daemon and the tab's kept lines want it at the same moment. */
+  private reattachByTask = new Map<string, Promise<void>>();
+  /** taskId → last pending server-request (for answer()): codex's `id`, and the `requestId` we gave out for it. */
+  private serverRequestByTask = new Map<string, { id: number; requestId: number; method: string }>();
+  /** Codex numbers its requests anew in each app-server: ours start at the clock, so an answer kept over a restart names no new one (t127). */
+  private nextRequestId = Date.now();
   private deps: DriverDeps;
 
   constructor(deps: DriverDeps) { this.deps = deps; }
@@ -65,7 +71,7 @@ export class CodexInteractiveDriver {
     c.start();
     c.on("notification", (n) => this.onNotification(n));
     c.on("serverRequest", (r) => this.onServerRequest(r));
-    c.on("closed", () => { this.client = undefined; this.handshakeP = undefined; });
+    c.on("closed", () => { this.client = undefined; this.handshakeP = undefined; this.serverRequestByTask.clear(); });
     return c;
   }
 
@@ -80,7 +86,7 @@ export class CodexInteractiveDriver {
     // say() can await it (see dispatchByTask / issue #212). Cleared once the
     // thread is mapped (or dispatch failed), after which say() reads the map.
     const p = this.runDispatch(rec);
-    this.dispatchByTask.set(rec.id, p.then(() => {}, () => {}));
+    this.dispatchByTask.set(rec.id, p.then(() => {}, () => { /* harmless: only a gate to wait at; the failure itself is thrown below */ }));
     try {
       await p;
     } finally {
@@ -124,15 +130,22 @@ export class CodexInteractiveDriver {
     }
   }
 
-  async say(taskId: string, text: string): Promise<void> {
+  /** Resolves when the whole turn is over; `onTaken` runs when codex accepted the text. */
+  async say(taskId: string, text: string, onTaken?: () => void): Promise<void> {
     // Wait out any in-flight dispatch so the first turn isn't dropped during
     // the startThread window (#212). The gate never rejects; a failed dispatch
     // simply leaves threadByTask empty → the existing "no thread" throw stands.
     await this.dispatchByTask.get(taskId);
-    const c = this.client!;
+    if (!this.threadByTask.has(taskId)) {
+      // A restart of the daemon ends the app-server. The one at boot attaches only crews that just showed life;
+      // one that waited longer is attached here, when somebody speaks to it.
+      const rec = this.deps.record?.(taskId);
+      if (rec && !TERMINAL_STATES.has(rec.state) && rec.attempts.at(-1)?.resumeRef) await this.reattach(rec);
+    }
     const tid = this.threadByTask.get(taskId);
     if (!tid) throw new Error(`no thread for task ${taskId}`);
-    await c.sendTurn(tid, text);
+    if (!this.client) throw new Error("codex is not running");
+    await this.client.sendTurn(tid, text, onTaken);
   }
 
   async steer(taskId: string, text: string): Promise<void> {
@@ -165,7 +178,7 @@ export class CodexInteractiveDriver {
     try {
       await this.client?.archiveThread(tid);
     } catch {
-      // Best-effort: the app-server may already be gone. The maps are cleared
+      // harmless: best-effort: the app-server may already be gone. The maps are cleared
       // regardless so a daemon restart won't try to reattach a dead thread.
     }
   }
@@ -175,10 +188,11 @@ export class CodexInteractiveDriver {
     this.client?.kill();
   }
 
-  async answer(taskId: string, payload: unknown): Promise<void> {
-    const c = this.client!;
+  /** `requestId`: the one of the question that was answered; any other than the open one is refused. */
+  async answer(taskId: string, payload: unknown, requestId?: number): Promise<void> {
     const rec = this.serverRequestByTask.get(taskId);
-    if (rec == null) throw new Error(`no pending server-request for task ${taskId}`);
+    if (rec?.requestId !== requestId || rec === undefined) throw new Error("the question this answers is no longer open");
+    const c = this.client!;
     c.respondToServerRequest(rec.id, this.mapAnswerPayload(payload, rec.method));
     this.serverRequestByTask.delete(taskId);
   }
@@ -212,11 +226,22 @@ export class CodexInteractiveDriver {
   }
 
   async reattach(rec: TaskRecord & { cwd?: string }): Promise<void> {
+    if (this.threadByTask.has(rec.id)) return;
+    let p = this.reattachByTask.get(rec.id);
+    if (!p) {
+      p = this.runReattach(rec).finally(() => this.reattachByTask.delete(rec.id));
+      this.reattachByTask.set(rec.id, p);
+    }
+    return p;
+  }
+
+  private async runReattach(rec: TaskRecord & { cwd?: string }): Promise<void> {
     await this.ensureHandshake();
     const c = this.client!;
     const resumeRef = rec.attempts.at(-1)?.resumeRef;
     if (!resumeRef) throw new Error(`reattach: no resumeRef on task ${rec.id}`);
-    await c.resumeThread({ threadId: resumeRef, cwd: rec.cwd });
+    // As at its start: without these it is up to codex whether the thread keeps them or takes the user's config.
+    await c.resumeThread({ threadId: resumeRef, cwd: rec.cwd, sandbox: "danger-full-access", approvalPolicy: rec.approvalPolicy ?? "never" });
     this.threadByTask.set(rec.id, resumeRef);
     this.taskByThread.set(resumeRef, rec.id);
     this.deps.emit({ type: "task.reattached", id: rec.id });
@@ -246,13 +271,14 @@ export class CodexInteractiveDriver {
       }
     }
     if (!taskId) return;
-    this.serverRequestByTask.set(taskId, { id: r.id, method: r.method });
+    const requestId = this.nextRequestId++;
+    this.serverRequestByTask.set(taskId, { id: r.id, requestId, method: r.method });
     const isApproval = r.method.includes("Approval") || r.method.includes("approval");
     if (isApproval) {
       this.deps.emit({
         type: "task.approval.requested",
         id: taskId,
-        requestId: r.id,
+        requestId,
         question: String(r.params?.question ?? r.method),
         kind: r.method,
       });
@@ -260,7 +286,7 @@ export class CodexInteractiveDriver {
       this.deps.emit({
         type: "task.input.requested",
         id: taskId,
-        requestId: r.id,
+        requestId,
         question: String(r.params?.question ?? r.method),
       });
     }

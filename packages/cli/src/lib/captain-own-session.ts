@@ -28,7 +28,7 @@ export function snapshotProcReader(): ProcReader {
       const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
       if (m) table.set(parseInt(m[1], 10), { pid: parseInt(m[1], 10), ppid: parseInt(m[2], 10), command: m[3] });
     }
-  } catch { /* fail open */ }
+  } catch { /* harmless: without the list of processes the session counts as its own */ }
   return (pid) => table.get(pid);
 }
 

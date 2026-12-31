@@ -1,6 +1,7 @@
 // src/control/daemon/probes.ts
 // Surface-liveness probe logic for the daemon-direct delivery path.
-import { createInteractiveProbe, type ProbeErrorClass } from "./interactive-probe.js";
+import { createInteractiveProbe } from "./interactive-probe.js";
+import type { ProbeErrorClass } from "@squadrant/patrol";
 import { createDirectCrewPaneReader, createDirectSurfaceLivenessProbe } from "../crew-pane-reader.js";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { workspaceTitles, type TaskRecord } from "@squadrant/shared";

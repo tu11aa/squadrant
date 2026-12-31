@@ -55,7 +55,7 @@ export async function watchClaudeCrewBoot(
     now: () => Date.now(),
   }, () => statusOf() !== undefined);
   if (booted) return { booted };
-  return { booted, agentNotStarted: screenLooksLikeBareShell(await readScreen().catch(() => ""), false) };
+  return { booted, agentNotStarted: screenLooksLikeBareShell(await readScreen().catch(() => /* harmless: an empty screen says nothing about a shell */ ""), false) };
 }
 
 /** Side-session variant of {@link watchClaudeCrewBoot}: a side session has no

@@ -28,6 +28,7 @@ export function createDecoder(onParseError?: (line: string) => void) {
           if (typeof parsed === "object" && parsed !== null && (parsed as any).type === "_keepalive") continue;
           out.push(parsed);
         } catch {
+          // harmless: the caller is told of the line
           // #87: notify caller of malformed lines so the server can reply with a
           // structured error instead of silently dropping the frame.
           onParseError?.(line);
@@ -100,7 +101,7 @@ export function startServer(
   const clearIntervalFn = deps.clearInterval ?? clearInterval;
 
   if (existsSync(sockPath)) {
-    try { unlinkSync(sockPath); } catch { /* stale socket */ }
+    try { unlinkSync(sockPath); } catch { /* harmless: there was no old socket */ }
   }
   const server = createServer((conn) => {
     conn.setEncoding("utf-8");
@@ -113,7 +114,7 @@ export function startServer(
       if (claimType !== "attach") {
         try {
           conn.write(encodeMsg({ ok: false, error: `malformed request: invalid JSON`, _v: PROTOCOL_VERSION }));
-        } catch { /* conn already closed */ }
+        } catch { /* harmless: the client is gone already */ }
       }
     });
 
@@ -136,7 +137,7 @@ export function startServer(
           onAttach(conn, msg as { op: "attach"; taskId: string });
           // Start keepalive heartbeat for held-open attach connections (#94).
           keepaliveId = setIntervalFn(() => {
-            try { conn.write(encodeFrame({ type: "_keepalive" })); } catch { /* conn closed */ }
+            try { conn.write(encodeFrame({ type: "_keepalive" })); } catch { /* harmless: the client is gone already */ }
           }, 10_000);
           continue;
         }
@@ -147,10 +148,10 @@ export function startServer(
         // swallowed; the conn.on("error") handler above covers the emitted error event.
         try {
           const reply = await handler(msg);
-          try { conn.write(encodeMsg({ ok: true, reply, _v: PROTOCOL_VERSION })); } catch { /* client gone */ }
+          try { conn.write(encodeMsg({ ok: true, reply, _v: PROTOCOL_VERSION })); } catch { /* harmless: the client is gone already */ }
         } catch (e) {
           const errMsg = e instanceof Error ? e.message : String(e);
-          try { conn.write(encodeMsg({ ok: false, error: errMsg, _v: PROTOCOL_VERSION })); } catch { /* client gone */ }
+          try { conn.write(encodeMsg({ ok: false, error: errMsg, _v: PROTOCOL_VERSION })); } catch { /* harmless: the client is gone already */ }
         }
       }
     });
@@ -162,7 +163,7 @@ export function startServer(
       if (claimType !== "attach" && dec.remainder().trim()) {
         try {
           conn.write(encodeMsg({ ok: false, error: `malformed request: missing newline terminator`, _v: PROTOCOL_VERSION }));
-        } catch { /* conn already closed */ }
+        } catch { /* harmless: the client is gone already */ }
       }
     });
     conn.on("close", () => {
@@ -172,7 +173,7 @@ export function startServer(
   });
   server.on("error", onListenError); // never let a server error become uncaughtException
   server.on("listening", () => {
-    try { chmodSync(sockPath, 0o600); } catch { /* ignore */ }
+    try { chmodSync(sockPath, 0o600); } catch { /* harmless: its folder lets only the owner in */ }
   });
   server.listen(sockPath);
   return server;
@@ -186,7 +187,7 @@ export function isDaemonSocketLive(sockPath: string, timeoutMs = 500): Promise<b
   return new Promise((resolve) => {
     if (!existsSync(sockPath)) { resolve(false); return; }
     const conn = createConnection(sockPath);
-    const finish = (v: boolean) => { try { conn.destroy(); } catch { /* already gone */ } resolve(v); };
+    const finish = (v: boolean) => { try { conn.destroy(); } catch { /* harmless: the connection is closed already */ } resolve(v); };
     const timer = setTimeout(() => finish(false), timeoutMs);
     conn.on("connect", () => { clearTimeout(timer); finish(true); });
     conn.on("error", () => { clearTimeout(timer); finish(false); });
@@ -269,16 +270,23 @@ export type AttachFrame =
   | { type: "input-requested"; taskId: string; requestId: number; question: string }
   | { type: "approval-requested"; taskId: string; requestId: number; question: string; kind: string }
   | { type: "gate-promoted"; taskId: string; gateId: string }
-  | { type: "reattached"; taskId: string }
+  /**
+   * The first one on a connection answers the attach; a later one says that the agent resumed its thread.
+   * `receipts`: this daemon answers a numbered line with `taken` or `refused`; an older one says nothing.
+   */
+  | { type: "reattached"; taskId: string; receipts?: true }
+  /** The agent accepted line `n` of this tab. */
+  | { type: "taken"; taskId: string; n: number }
+  | { type: "refused"; taskId: string; n: number; reason: string }
   | { type: "closed"; taskId: string; reason: string }
   | { type: "_keepalive" };
 
 export type AttachInbound =
   | { op: "attach"; taskId: string }
-  | { op: "say"; taskId: string; text: string }
+  | { op: "say"; taskId: string; text: string; n?: number }
   | { op: "steer"; taskId: string; text: string }
   | { op: "interrupt"; taskId: string }
-  | { op: "answer"; taskId: string; requestId: number; payload: unknown };
+  | { op: "answer"; taskId: string; requestId: number; payload: unknown; n?: number };
 
 export function encodeFrame(f: AttachFrame): string {
   return JSON.stringify(f) + "\n";
@@ -292,7 +300,7 @@ export function decodeFrames(wire: string): AttachFrame[] {
       const parsed = JSON.parse(line) as AttachFrame;
       if (parsed.type === "_keepalive") continue; // discard keepalive frames (#94)
       out.push(parsed);
-    } catch { /* skip malformed */ }
+    } catch { /* harmless: a frame that cannot be read says nothing */ }
   }
   return out;
 }

@@ -192,7 +192,6 @@ describe("CodexAppServerSource — ignored (no report)", () => {
     { type: "task.blocked", id: TASK_ID, reason: "blocked", question: "?" },
     { type: "task.cancelled", id: TASK_ID },
     { type: "task.session", id: TASK_ID, resumeRef: "thread-xyz" },
-    { type: "task.stalled", id: TASK_ID, heartbeatBudgetMs: 60000 },
     { type: "task.quiet", id: TASK_ID, quietMs: 30000 },
     { type: "task.idle", id: TASK_ID, heartbeatBudgetMs: 60000 },
     { type: "task.timeout", id: TASK_ID, taskTimeoutMs: 3600000 },

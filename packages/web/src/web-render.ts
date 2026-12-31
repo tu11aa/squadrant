@@ -13,12 +13,13 @@
 // red rollup to its project header); the stale-build / link-lost banners render
 // only when applicable; remediation is COPY-ABLE TEXT (never buttons — read-only
 // beta). Zero new deps: vanilla JS + modern CSS + inline SVG.
-import type { HealthState, ComponentHealth, DaemonSnapshot } from "@squadrant/core";
-import { healCmdFor, ageText, CREW_STALE_MS } from "@squadrant/core";
+import type { DaemonSnapshot } from "@squadrant/core";
+import { healCmdFor, ageText, CREW_STALE_MS, type HealthState, type ComponentHealth } from "@squadrant/patrol";
 import type { FullSnapshot } from "./snapshot-merge.js";
 import type { ExternalProbes, Probe, ProbeState } from "./probes.js";
 import { esc } from "./esc.js";
 import { panelBadges, renderHome, type HomeData } from "./home-render.js";
+import { renderSlots, SLOTS_JS, SLOTS_STYLE } from "./slots-render.js";
 import { renderDeck, SHELL_JS, SHELL_STYLE, THEME_BOOT } from "./shell.js";
 
 const NO_PANELS: HomeData = { panels: [], priorities: null };
@@ -185,7 +186,7 @@ function collect(snap: FullSnapshot): Collected {
     for (const c of snap.daemon.tier1) {
       projStates.push(c.state);
       if (c.kind === "crew" && c.lastSeenMs != null) crewAgeMs = Math.max(crewAgeMs, now - c.lastSeenMs);
-      // B2/#466: promoted CREW UNDELIVERED signal — see liveness.ts projectHealth.
+      // B2/#466: promoted CREW UNDELIVERED signal — see projectHealth in @squadrant/patrol.
       if (c.kind === "crew" && c.detail?.startsWith("undelivered")) undelivered++;
     }
     for (const p of snap.daemon.tier2.projects) {
@@ -537,7 +538,7 @@ const STATE_ORDER = ["alive", "stale", "gone", "unknown", "stopped"];
 const TASK_ICON: Record<string, string> = { done: "✓", working: "▶", blocked: "●", failed: "✕", cancelled: "⊙" };
 
 function renderLiveGrid(snap: FullSnapshot, now: number): string {
-  const out: string[] = [`<section class="panel" data-panel="live" role="tabpanel" aria-label="Live">`];
+  const out: string[] = [`<section class="panel" data-panel="live" role="tabpanel" aria-label="Live">`, renderSlots(snap.slots, snap.generatedAt)];
   if (snap.daemon === "unreachable") {
     out.push(`<div class="empty">Telemetry link lost — per-project data is served by the daemon. Start it to restore: <code>squadrant heal daemon</code></div></section>`);
     return out.join("");
@@ -1044,14 +1045,15 @@ const CLIENT_JS = `
   es.onopen=function(){conn.textContent='live';conn.className='conn live';led.className='led live';};
   es.onerror=function(){conn.textContent='reconnecting';conn.className='conn down';led.className='led down';};
   // A tick replaces #content, so the search box comes back as a new, empty one.
-  function swapContent(html){var was=document.querySelector('[data-live-search]');var typing=!!was&&document.activeElement===was;var from=typing?was.selectionStart:0,to=typing?was.selectionEnd:0;document.getElementById('content').innerHTML=html;var sb=document.querySelector('[data-live-search]');if(!sb)return;sb.value=currentSearch;if(typing){sb.focus({preventScroll:true});sb.setSelectionRange(from,to);}}
+  function swapContent(html){var back=window.sqSlots.keep();if(!back)return;swapAll(html);back();}
+  function swapAll(html){var was=document.querySelector('[data-live-search]');var typing=!!was&&document.activeElement===was;var from=typing?was.selectionStart:0,to=typing?was.selectionEnd:0;document.getElementById('content').innerHTML=html;var sb=document.querySelector('[data-live-search]');if(!sb)return;sb.value=currentSearch;if(typing){sb.focus({preventScroll:true});sb.setSelectionRange(from,to);}}
   es.onmessage=function(e){try{var d=JSON.parse(e.data);window.sqBuild(d.build);swapContent(d.contentHtml);generatedAt=d.generatedAt;tickAge();refresh();window.sqTick(d);}catch(_){}};
   document.addEventListener('scroll',function(e){var v=e.target;if(v&&v.getAttribute&&v.getAttribute('data-log-view')!==null){logAutoscroll=v.scrollTop+v.clientHeight>=v.scrollHeight-6;logScrollSave=v.scrollTop;}},true);
   var les=new EventSource('/logs');
   les.onopen=function(){logConnected=true;renderLogs();};
   les.onerror=function(){logConnected=false;renderLogs();};
   les.onmessage=function(e){try{var d=JSON.parse(e.data);if(!logPaused)ingestLog(d&&d.lines);}catch(_){}};
-  window.sqSysHeld=function(){return !!(currentSearch||currentFilter!=='all'||currentSort!=='attention'||!sortAsc||logSev!=='all'||logPaused||Object.keys(expandedProjects).some(function(k){return expandedProjects[k];}));};
+  window.sqSysHeld=function(){return !!(window.sqSlots.isOpen()||currentSearch||currentFilter!=='all'||currentSort!=='attention'||!sortAsc||logSev!=='all'||logPaused||Object.keys(expandedProjects).some(function(k){return expandedProjects[k];}));};
   refresh();tickAge();
 })();
 `.trim();
@@ -1066,14 +1068,14 @@ export function renderHtml(snap: FullSnapshot, opts: { port?: number; home?: Hom
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     "<title>squadrant · dashboard</title>",
     `<script>${THEME_BOOT}</script>`,
-    `<style>${SHELL_STYLE}${STYLE}</style></head><body class="theme-light">`,
+    `<style>${SHELL_STYLE}${STYLE}${SLOTS_STYLE}</style></head><body class="theme-light">`,
     renderDeck(home.panels, port),
     `<main class="sh-main">`,
     `<div class="home" id="home">${renderHome(snap, home)}</div>`,
     `<div id="sys" hidden><div id="content">${renderContent(snap)}</div></div>`,
     `<iframe class="sh-frame" id="frame" title="panel" hidden></iframe>`,
     `</main>`,
-    `<script>${SHELL_JS}\nlet generatedAt=${snap.generatedAt};${CLIENT_JS}\nwindow.sqBack(${JSON.stringify(opts.build ?? "")});</script>`,
+    `<script>${SHELL_JS}\nlet generatedAt=${snap.generatedAt};${SLOTS_JS}${CLIENT_JS}\nwindow.sqBack(${JSON.stringify(opts.build ?? "")});</script>`,
     "</body></html>",
   ].join("");
 }

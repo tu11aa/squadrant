@@ -1133,7 +1133,7 @@ describe("squadrant crew send/read/close/list", () => {
   // #139: a dead crew's pane is already gone, but its daemon task record still
   // dangles in a non-terminal state. close must terminalize that record even
   // when there is no pane to close — gating terminalization on findCrew left
-  // the zombie record to re-emit false CREW STALLED forever.
+  // the zombie record to re-emit false stall forever.
   it("close terminalizes the daemon task when the crew pane is already gone (#139)", async () => {
     listSurfaces.mockResolvedValue([]); // pane gone — crew session died
     squadrantdCall.mockImplementation(async (req: unknown) => {

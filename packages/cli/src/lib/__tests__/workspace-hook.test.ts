@@ -5,15 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addItem, allRoots, catalogExists, loadKinds, openStore } from "@squadrant/workspace-catalog";
 
 const cfg = vi.hoisted(() => ({ defaults: {} as Record<string, unknown> }));
+const reportFault = vi.hoisted(() => vi.fn());
 vi.mock("@squadrant/shared", async (orig) => ({
   ...(await orig<typeof import("@squadrant/shared")>()),
   loadConfig: () => ({ projects: { alpha: {} }, defaults: cfg.defaults }),
+  reportFault,
 }));
 import { recordWrittenFile } from "../workspace-hook.js";
 
 let ws: string, before: string | undefined;
 beforeEach(() => {
   cfg.defaults = {};
+  reportFault.mockClear();
   ws = fs.mkdtempSync(path.join(os.tmpdir(), "ws-hook-"));
   before = process.env.SQUADRANT_WORKSPACE_DIR;
   process.env.SQUADRANT_WORKSPACE_DIR = ws;
@@ -170,10 +173,21 @@ describe("suggestion", () => {
       cfg.defaults = {};
       expect(say(temp("a.md"), session)).toMatch(/^Files here get deleted.*squadrant workspace new/);
       expect(say(temp("b.md"), session)).toBeUndefined();
+      expect(reportFault).not.toHaveBeenCalled(); // told before is no fault
       expect(read().items).toEqual([]);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
       fs.rmSync(path.join(os.tmpdir(), `squadrant-temp-hint-${session}`), { force: true });
     }
+  });
+
+  it("temp folders: a marker that cannot be written for another reason is still a fault", () => {
+    const p = put("a.md"), tmpdir = process.env.TMPDIR; // the workspace of a test lies in a temp folder
+    process.env.SQUADRANT_WORKSPACE_DIR = path.join(ws, "catalog");
+    fs.mkdirSync(path.join(ws, "catalog"));
+    start();
+    process.env.TMPDIR = path.join(ws, "gone");
+    try { expect(say(p)).toBeUndefined(); } finally { if (tmpdir === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = tmpdir; }
+    expect(reportFault).toHaveBeenCalledWith(expect.objectContaining({ area: "documents", error: expect.objectContaining({ code: "ENOENT" }) }));
   });
 });

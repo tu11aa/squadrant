@@ -27,6 +27,7 @@ function defaultIsAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (e) {
+    // harmless: an error is the answer: the process is gone
     return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
@@ -36,7 +37,7 @@ export function listClaudeSessions(deps: ClaudeSessionListDeps = {}): AgentSessi
   try {
     files = (deps.readdir ?? (() => readdirSync(CLAUDE_SESSIONS_DIR)))();
   } catch {
-    // A missing directory is normal (no sessions / feature off).
+    // harmless: A missing directory is normal (no sessions / feature off).
     return [];
   }
   const readFile = deps.readFile ?? ((n: string) => readFileSync(join(CLAUDE_SESSIONS_DIR, n), "utf8"));

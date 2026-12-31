@@ -110,3 +110,11 @@ describe("generic role templates — audit", () => {
     expect(findForbidden(body)).toEqual([]);
   });
 });
+
+describe("crew templates — what a done signal needs", () => {
+  // "when asked for it" had each crew signal without the text first: only the refusal asks (f-f218970df6).
+  it.each(["crew.claude.md", "crew.generic.md", "crew.opencode.md"])("%s has the pull request text passed with the first signal", (name) => {
+    const says = /`pr_text` \([^)]*\)([^.]*)\./.exec(readTemplate(name))?.[1];
+    expect(says).toBe(" when there is no pull request yet");
+  });
+});

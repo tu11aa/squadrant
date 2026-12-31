@@ -1,6 +1,6 @@
 // src/config.test.ts
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { getDefaultConfig, loadConfig, saveConfig, DAEMON_SOCK_PATH, CONFIG_DIR } from "@squadrant/shared";
+import { getDefaultConfig, loadConfig, saveConfig, stateRoot, _resetReportCapForTest, DAEMON_SOCK_PATH, CONFIG_DIR } from "@squadrant/shared";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -214,5 +214,41 @@ describe("config", () => {
     const loaded = loadConfig(configPath);
     expect(loaded.defaults.roles!.crew).toEqual({ agent: "codex", model: "o3" });
     expect(loaded.agents!.codex).toEqual({ cli: "codex", driver: "codex" });
+  });
+
+  describe("an entry under projects that is no project", () => {
+    const inbox = () => path.join(stateRoot(), "patrol", "inbox");
+    const reports = () => { try { return fs.readdirSync(inbox()).map((f) => JSON.parse(fs.readFileSync(path.join(inbox(), f), "utf-8")) as { what: string; area: string; first?: boolean }); } catch { return []; } };
+    const good = { path: "/tmp/a", captainName: "a-captain", spokeVault: "/tmp/a/v", host: "local" };
+    beforeEach(() => { fs.rmSync(path.join(stateRoot(), "patrol"), { recursive: true, force: true }); _resetReportCapForTest(); });
+
+    it("is left out, told to Patrol once, and stays in the file when the config is saved", () => {
+      const file = path.join(tmpDir, "null-project.json");
+      fs.writeFileSync(file, JSON.stringify({ projects: { a: good, broken: null, text: "x", list: [] } }));
+      const config = loadConfig(file);
+      expect(Object.keys(config.projects)).toEqual(["a"]);
+      loadConfig(file);
+      expect(reports()).toMatchObject(["broken", "text", "list"].map((n) => ({ area: "config", first: true, what: `the entry '${n}' under projects in config.json is no project and is left out` })));
+      config.projects.b = { ...good, path: "/tmp/b" };
+      saveConfig(config, file);
+      expect(JSON.parse(fs.readFileSync(file, "utf-8")).projects).toEqual({ a: good, b: { ...good, path: "/tmp/b" }, broken: null, text: "x", list: [] });
+    });
+
+    it("gives way to a real project of the same name", () => {
+      const file = path.join(tmpDir, "null-project-2.json");
+      fs.writeFileSync(file, JSON.stringify({ projects: { a: null } }));
+      const config = loadConfig(file);
+      config.projects.a = good;
+      saveConfig(config, file);
+      expect(loadConfig(file).projects).toEqual({ a: good });
+    });
+
+    it("a config that cannot be parsed is told to Patrol as well", () => {
+      const file = path.join(tmpDir, "unreadable.json");
+      fs.writeFileSync(file, "{ nope");
+      expect(() => loadConfig(file)).toThrow(/cannot be read or parsed/);
+      expect(() => loadConfig(file)).toThrow(/cannot be read or parsed/);
+      expect(reports()).toMatchObject([{ area: "config", first: true, what: "config.json cannot be read or parsed" }]);
+    });
   });
 });

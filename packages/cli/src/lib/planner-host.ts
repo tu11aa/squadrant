@@ -1,6 +1,6 @@
 // #1298: the daemon's hands for task sessions. Each operation is one run of this CLI, like a captain restart: a
 // daemon that stops in the middle leaves the run and the task record behind, never a half-known session.
-import { startPatrolRun } from "./patrol-host.js";
+import { machineLoad, startPatrolRun } from "./patrol-host.js";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ const VERIFY_EVERY_MS = 10 * 60_000;
 export function createAliveCheck(ps = (pids: number[]) => execFileSync("ps", ["-o", "pid=,lstart=", "-p", pids.join(",")], { encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC" } })) {
   const verified = new Map<string, number>();
   return (list: { pid: number; procStart: string }[], now = Date.now()): Set<number> => {
-    const up = list.filter(({ pid }) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } });
+    const up = list.filter(({ pid }) => { try { process.kill(pid, 0); return true; } catch (e) { /* harmless: an error is the answer: the process is gone */ return (e as NodeJS.ErrnoException).code === "EPERM"; } });
     const key = (s: { pid: number; procStart: string }) => `${s.pid}:${s.procStart}`;
     const ask = up.filter((s) => now - (verified.get(key(s)) ?? -Infinity) > VERIFY_EVERY_MS);
     if (ask.length) {
@@ -50,7 +50,7 @@ export function createAliveCheck(ps = (pids: number[]) => execFileSync("ps", ["-
 /** Interactive Claude sessions a person opened in a terminal, from Claude's own status files. */
 export function runningClaudeSessions(alive: ReturnType<typeof createAliveCheck>, dir = CLAUDE_SESSIONS_DIR, now = Date.now()): RunningSession[] {
   let files: string[];
-  try { files = readdirSync(dir); } catch { return []; }
+  try { files = readdirSync(dir); } catch { /* harmless: no folder: no Claude session was ever started here */ return []; }
   const out: (RunningSession & { pid: number })[] = [];
   const procs: { pid: number; procStart: string }[] = [];
   for (const f of files) {
@@ -61,7 +61,7 @@ export function runningClaudeSessions(alive: ReturnType<typeof createAliveCheck>
       if (!p.ok || !p.cwd || j.kind !== "interactive" || j.entrypoint !== "cli") continue;
       procs.push(p.signal);
       out.push({ pid: p.signal.pid, sessionId: p.signal.sessionId, agent: "claude", cwd: p.cwd, activity: p.signal.activity, ...(j.name ? { name: j.name } : {}), ...(j.startedAt ? { since: j.startedAt } : {}), ...(j.messagingSocketPath ? { socket: j.messagingSocketPath } : {}) });
-    } catch { /* torn or gone */ }
+    } catch { /* harmless: the session ended, or Claude is writing the file now */ }
   }
   const up = alive(procs, now);
   return out.filter((s) => up.has(s.pid)).map(({ pid: _pid, ...s }) => s);
@@ -73,16 +73,39 @@ export const claudeSessionRuns = (sessionId: string): boolean => runningClaudeSe
 /** The dashboard will read the board every few seconds; the list of sessions need not be newer than this. */
 const SESSIONS_FRESH_MS = 2000;
 
-const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+const real = (p: string) => { try { return realpathSync(p); } catch { /* harmless: a path that is not there is used as it is */ return p; } };
 
 /** t57: of squadrant's own repo the daemon knows what runs here: itself. Not when it runs from a checkout: that is no build. */
-export function squadrantBuilds(root: string, version: { running: string; installed(): string } | undefined): { installed: string; running: string } | undefined {
+export function squadrantBuilds(root: string, version: { running(): string; installed(): string } | undefined): { installed: string; running: string } | undefined {
   if (!version) return undefined;
-  try { if ((JSON.parse(readFileSync(join(root, "package.json"), "utf-8")) as { name?: string }).name !== "squadrant") return undefined; } catch { return undefined; }
-  return { installed: version.installed(), running: version.running };
+  try { if ((JSON.parse(readFileSync(join(root, "package.json"), "utf-8")) as { name?: string }).name !== "squadrant") return undefined; } catch { /* harmless: no such file: not a checkout of squadrant */ return undefined; }
+  return { installed: version.installed(), running: version.running() };
 }
 
-export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; version?: { running: string; installed(): string }; projects: () => Record<string, { path: string; captainName: string; commander?: boolean }> }): NonNullable<DaemonContext["plannerHost"]> {
+/** Tickets of the repository in `root`, through gh. A text goes in over stdin, never as an argument others can read. */
+export function githubIssues(root: string, gh = "gh"): ReturnType<NonNullable<NonNullable<DaemonContext["plannerHost"]>["issues"]>> {
+  const call = (args: string[], stdin?: string) => new Promise<string>((resolve, reject) => {
+    const child = execFile(gh, args, { cwd: root, timeout: 60_000 }, (err, out, errs) =>
+      (err ? reject(new Error(`GitHub did not take it (gh ${args.slice(0, 2).join(" ")}): ${(errs.trim() || err.message).split("\n")[0].slice(0, 300)}`)) : resolve(out.trim())));
+    child.stdin?.on("error", () => {}); // harmless: gh ended before it read all, and its own error says why
+    child.stdin?.end(stdin ?? "");
+  });
+  return {
+    home: () => call(["repo", "view", "--json", "url", "--jq", ".url"]),
+    async create(title, body) {
+      const url = (await call(["issue", "create", "--title", title, "--body-file", "-"], body)).split("\n").at(-1) ?? "";
+      if (!/^https:\/\/\S+\/issues\/\d+$/.test(url)) throw new Error(`GitHub gave no address for the new ticket: ${url.slice(0, 200)}`);
+      // The label may not exist in every repository; the ticket is there either way.
+      await call(["issue", "edit", url, "--add-label", "bug"]).catch(() => { /* harmless: the ticket is made, only its label is missing */ });
+      return url;
+    },
+    comment: async (url, body) => { await call(["issue", "comment", url, "--body-file", "-"], body); },
+    close: async (url, comment) => { await call(["issue", "close", url, "--comment", comment]); },
+    reopen: async (url, comment) => { await call(["issue", "reopen", url, "--comment", comment]); },
+  };
+}
+
+export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; version?: { running(): string; installed(): string }; projects: () => Record<string, { path: string; captainName: string; commander?: boolean }> }): NonNullable<DaemonContext["plannerHost"]> {
   const alive = createAliveCheck();
   const runtime = createCmuxDriver();
   let sessions: { at: number; list: RunningSession[] } | undefined;
@@ -107,6 +130,9 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; versio
     patrolNow: () => startPatrolRun(o.cliBin),
     planReviewCommand: (project, id) => own("_review-plan", project, id),
     builds: (root) => squadrantBuilds(root, o.version),
+    canOpen: async (project) => !!(await runtime.status(workspaceTitles(project, o.projects()[project]))),
+    load: () => machineLoad(),
+    issues: (root) => githubIssues(root),
     mergeCommit: (url) => new Promise((resolve) => {
       execFile("gh", ["pr", "view", url, "--json", "mergeCommit", "--jq", ".mergeCommit.oid"], { timeout: 20_000 }, (err, stdout) => resolve((!err && stdout.trim()) || undefined));
     }),
@@ -147,7 +173,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; versio
           const r = JSON.parse(stdout) as { state: string; title: string };
           const state = r.state.toLowerCase();
           resolve(!err && (state === "open" || state === "closed") ? { title: r.title, state } : undefined);
-        } catch { resolve(undefined); }
+        } catch { /* harmless: GitHub gave no answer; it is asked again at the next look */ resolve(undefined); }
       });
     }),
     prOf: (cwd) => new Promise((resolve) => {
@@ -156,7 +182,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; versio
           const r = JSON.parse(stdout) as { url: string; state: string; isDraft?: boolean };
           const state = r.state.toLowerCase();
           resolve(!err && (state === "open" || state === "merged" || state === "closed") ? { url: r.url, state, draft: !!r.isDraft } : undefined);
-        } catch { resolve(undefined); }
+        } catch { /* harmless: GitHub gave no answer; it is asked again at the next look */ resolve(undefined); }
       });
     }),
     async prFacts(cwd) {

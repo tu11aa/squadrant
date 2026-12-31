@@ -39,10 +39,10 @@ On CREW REVIEW or CREW DONE:
 After a crew task is approved and optionally merged:
 
 1. Close the crew with `squadrant crew close <project> <name>` once the work track is done.
-2. VERIFY no orphaned processes remain — e.g. `pgrep -fl vitest` and check for stray dev servers. Kill any leftovers. `pnpm test` is one-shot (`vitest run`, always exits) and machine-wide bounded via `scripts/heavy-lock.mjs` (#570), so concurrent crews queue instead of piling up — but still prefer one verification on the authoritative checkout rather than relying on the lock to save you.
+2. VERIFY no orphaned processes remain — e.g. `pgrep -fl vitest` and check for stray dev servers. Kill any leftovers. `pnpm test` is one-shot (`vitest run`, always exits) and machine-wide bounded by the test slots (`shims/slot.mjs`, #570), so concurrent crews queue instead of piling up — but still prefer one verification on the authoritative checkout rather than relying on the lock to save you.
 3. Record learnings if any (see `knowledge.md`).
 4. Update your handoff if the work shifts the next-step plan (see `shutdown.md`).
 
 ## Live-checking a branch build
 
-Live-check branch builds on a dev daemon: `pnpm build` in the worktree, `eval "$(node dist/index.js dev up)"`, launch/spawn on the throwaway project, then `squadrant dev down`. Never `npm i -g <branch tgz>` + `squadrant heal daemon` (or any production restart) for a branch test: it restarts the daemon every project depends on. See `docs/reference.md` → Dev daemon.
+Live-check branch builds on a dev daemon: `pnpm build` in the worktree, `eval "$(node dist/index.js dev up)"`, launch/spawn on the throwaway project, then `squadrant dev down`. Never `npm i -g <branch tgz>` + `squadrant heal daemon` (or any production restart) for a branch test: it restarts the daemon every project depends on. See `docs/reference.md` → Dev daemon. A live check ends in one `review.html` the operator opens (`squadrant live-check page <folder>`, skill `squadrant:live-check`).

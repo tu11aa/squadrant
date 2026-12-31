@@ -15,6 +15,7 @@ export async function resolveCodexModel(): Promise<string | undefined> {
   try {
     text = await readFile(configPath, "utf8");
   } catch {
+    // harmless: without a config codex picks its own model
     return undefined;
   }
 

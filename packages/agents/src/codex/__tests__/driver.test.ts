@@ -197,7 +197,7 @@ describe("CodexInteractiveDriver.dispatch", () => {
     });
     const approval = events.find((e) => e.type === "task.approval.requested");
     expect(approval).toBeDefined();
-    expect(approval).toMatchObject({ id: "t1", requestId: 42, kind: "applyPatchApproval" });
+    expect(approval).toMatchObject({ id: "t1", kind: "applyPatchApproval" });
   });
 
   it("drops serverRequest with no threadId when multiple tasks are active", async () => {
@@ -253,66 +253,92 @@ describe("CodexInteractiveDriver.dispatch", () => {
       return { client, drv, task, events };
     }
 
+    const asked = (events: any[]): number => events.filter((e) => e.requestId !== undefined).at(-1).requestId;
+
+    it("refuses the answer to a request of an earlier daemon, though codex numbers the new one the same (t127)", async () => {
+      const daemonWithAQuestion = async () => {
+        await new Promise((r) => setTimeout(r, 5)); // a restart takes time
+        const d = dispatchedDriver();
+        await d.drv.dispatch(d.task);
+        d.client.emit("serverRequest", { id: 0, method: "execCommandApproval", params: { question: "run?" } });
+        return d;
+      };
+      const before = await daemonWithAQuestion();
+      const after = await daemonWithAQuestion();
+      await expect(after.drv.answer("t1", { decision: "approve" }, asked(before.events))).rejects.toThrow("no longer open");
+      expect(after.client.respondToServerRequest).not.toHaveBeenCalled();
+      await after.drv.answer("t1", { decision: "approve" }, asked(after.events));
+      expect(after.client.respondToServerRequest).toHaveBeenCalledWith(0, { decision: "approved" });
+    });
+
+    it("forgets the open request when codex's helper process ends (t127)", async () => {
+      const { client, drv, task, events } = dispatchedDriver();
+      await drv.dispatch(task);
+      client.emit("serverRequest", { id: 0, method: "execCommandApproval", params: { question: "run?" } });
+      client.emit("closed");
+      await expect(drv.answer("t1", { decision: "approve" }, asked(events))).rejects.toThrow("no longer open");
+    });
+
     it("old protocol execCommandApproval: approve → approved, deny → denied", async () => {
-      const { client, drv, task } = dispatchedDriver();
+      const { client, drv, task, events } = dispatchedDriver();
       await drv.dispatch(task);
       client.emit("serverRequest", { id: 10, method: "execCommandApproval", params: { question: "run?" } });
-      await drv.answer("t1", { text: "yes", decision: "approve" });
+      await drv.answer("t1", { text: "yes", decision: "approve" }, asked(events));
       expect(client.respondToServerRequest).toHaveBeenCalledWith(10, { decision: "approved" });
 
       client.emit("serverRequest", { id: 11, method: "execCommandApproval", params: { question: "run?" } });
-      await drv.answer("t1", { text: "no", decision: "deny" });
+      await drv.answer("t1", { text: "no", decision: "deny" }, asked(events));
       expect(client.respondToServerRequest).toHaveBeenCalledWith(11, { decision: "denied" });
     });
 
     it("old protocol applyPatchApproval: approve → approved, deny → denied", async () => {
-      const { client, drv, task } = dispatchedDriver();
+      const { client, drv, task, events } = dispatchedDriver();
       await drv.dispatch(task);
       client.emit("serverRequest", { id: 20, method: "applyPatchApproval", params: { question: "patch?" } });
-      await drv.answer("t1", { text: "ok", decision: "approve" });
+      await drv.answer("t1", { text: "ok", decision: "approve" }, asked(events));
       expect(client.respondToServerRequest).toHaveBeenCalledWith(20, { decision: "approved" });
 
       client.emit("serverRequest", { id: 21, method: "applyPatchApproval", params: { question: "patch?" } });
-      await drv.answer("t1", { text: "no", decision: "deny" });
+      await drv.answer("t1", { text: "no", decision: "deny" }, asked(events));
       expect(client.respondToServerRequest).toHaveBeenCalledWith(21, { decision: "denied" });
     });
 
     it("v2 commandExecution/requestApproval: approve → accept, deny → decline", async () => {
-      const { client, drv, task } = dispatchedDriver();
+      const { client, drv, task, events } = dispatchedDriver();
       await drv.dispatch(task);
       client.emit("serverRequest", { id: 30, method: "item/commandExecution/requestApproval", params: { question: "run?" } });
-      await drv.answer("t1", { text: "yes", decision: "approve" });
+      await drv.answer("t1", { text: "yes", decision: "approve" }, asked(events));
       expect(client.respondToServerRequest).toHaveBeenCalledWith(30, { decision: "accept" });
 
       client.emit("serverRequest", { id: 31, method: "item/commandExecution/requestApproval", params: { question: "run?" } });
-      await drv.answer("t1", { text: "no", decision: "deny" });
+      await drv.answer("t1", { text: "no", decision: "deny" }, asked(events));
       expect(client.respondToServerRequest).toHaveBeenCalledWith(31, { decision: "decline" });
     });
 
     it("v2 fileChange/requestApproval: approve → accept, deny → decline", async () => {
-      const { client, drv, task } = dispatchedDriver();
+      const { client, drv, task, events } = dispatchedDriver();
       await drv.dispatch(task);
       client.emit("serverRequest", { id: 40, method: "item/fileChange/requestApproval", params: { question: "patch?" } });
-      await drv.answer("t1", { text: "ok", decision: "approve" });
+      await drv.answer("t1", { text: "ok", decision: "approve" }, asked(events));
       expect(client.respondToServerRequest).toHaveBeenCalledWith(40, { decision: "accept" });
 
       client.emit("serverRequest", { id: 41, method: "item/fileChange/requestApproval", params: { question: "patch?" } });
-      await drv.answer("t1", { text: "no", decision: "deny" });
+      await drv.answer("t1", { text: "no", decision: "deny" }, asked(events));
       expect(client.respondToServerRequest).toHaveBeenCalledWith(41, { decision: "decline" });
     });
 
     it("passthrough: payload with no decision field is sent unchanged", async () => {
-      const { client, drv, task } = dispatchedDriver();
+      const { client, drv, task, events } = dispatchedDriver();
       await drv.dispatch(task);
       client.emit("serverRequest", { id: 50, method: "item/tool/requestUserInput", params: { question: "enter value" } });
-      await drv.answer("t1", { text: "hello" });
+      await drv.answer("t1", { text: "hello" }, asked(events));
       expect(client.respondToServerRequest).toHaveBeenCalledWith(50, { text: "hello" });
     });
 
     it("throws when no pending server-request for task", async () => {
-      const { client, drv, task } = dispatchedDriver();
+      const { client, drv, task, events } = dispatchedDriver();
       await drv.dispatch(task);
-      await expect(drv.answer("t1", { text: "x" })).rejects.toThrow(/no pending server-request/);
+      await expect(drv.answer("t1", { text: "x" }, 1)).rejects.toThrow("no longer open");
     });
   });
 
@@ -343,7 +369,7 @@ describe("CodexInteractiveDriver.dispatch", () => {
     release();                               // startThread resolves → thread mapped
 
     await expect(Promise.all([dispatchP, sayP])).resolves.toBeDefined();
-    expect(client.sendTurn).toHaveBeenCalledWith("TH-1", "hello");
+    expect(client.sendTurn).toHaveBeenCalledWith("TH-1", "hello", undefined);
   });
 
   it("say() still rejects with 'no thread' when its dispatch failed (no thread ever mapped)", async () => {
@@ -377,5 +403,62 @@ describe("CodexInteractiveDriver.dispatch", () => {
       attempts: [{ attemptId: "a1", startedAt: 1, lastHeartbeatAt: 1 }],
     } as any).catch(() => {});
     expect(events.some((e) => e.type === "task.failed" && /handshake/i.test(e.error))).toBe(true);
+  });
+});
+
+describe("CodexInteractiveDriver.say after a restart of the daemon (t115)", () => {
+  const waiting = (state: string) => ({
+    id: "t1", state, cwd: "/tmp/work",
+    attempts: [{ attemptId: "a1", startedAt: 1, lastHeartbeatAt: 1, resumeRef: "TH-9" }],
+  }) as any;
+
+  it("attaches the thread of a crew that waited through it, then sends", async () => {
+    const client = fakeClient();
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("review") });
+    await drv.say("t1", "one more thing");
+    // The same access it was started with, whatever the user's codex config says by now.
+    expect(client.resumeThread).toHaveBeenCalledWith({ threadId: "TH-9", cwd: "/tmp/work", sandbox: "danger-full-access", approvalPolicy: "never" });
+    expect(client.sendTurn).toHaveBeenCalledWith("TH-9", "one more thing", undefined);
+  });
+
+  it("attaches the thread once when the daemon and the tab want it at the same time (t121)", async () => {
+    const client = fakeClient();
+    let resumed!: () => void;
+    client.resumeThread = vi.fn(() => new Promise<void>((done) => { resumed = done; }));
+    const events: any[] = [];
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: (e) => events.push(e), record: () => waiting("review") });
+    const boot = drv.reattach(waiting("review"));
+    const said = [drv.say("t1", "one"), drv.say("t1", "two")];
+    await vi.waitFor(() => expect(client.resumeThread).toHaveBeenCalled());
+    resumed();
+    await Promise.all([boot, ...said]);
+    await drv.reattach(waiting("review"));
+    expect(client.resumeThread).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([{ type: "task.reattached", id: "t1" }]);
+    expect(client.sendTurn.mock.calls.map((c: unknown[]) => c[1])).toEqual(["one", "two"]);
+  });
+
+  it("tries again after an attach that failed", async () => {
+    const client = fakeClient();
+    client.resumeThread = vi.fn().mockRejectedValueOnce(new Error("no such thread")).mockResolvedValue({});
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("review") });
+    await expect(drv.say("t1", "one")).rejects.toThrow("no such thread");
+    await drv.say("t1", "one");
+    expect(client.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that codex is not running instead of failing on the missing client (t121)", async () => {
+    const client = fakeClient();
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("review") });
+    await drv.say("t1", "one");
+    client.emit("closed");
+    await expect(drv.say("t1", "two")).rejects.toThrow("codex is not running");
+  });
+
+  it("leaves the thread of a finished task alone", async () => {
+    const client = fakeClient();
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("cancelled") });
+    await expect(drv.say("t1", "hello")).rejects.toThrow("no thread for task t1");
+    expect(client.resumeThread).not.toHaveBeenCalled();
   });
 });

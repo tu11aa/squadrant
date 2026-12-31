@@ -35,6 +35,8 @@ export * from "./lib/daily-logs.js";
 export * from "./lib/session-name.js";
 export * from "./lib/workspace-names.js";
 export * from "./lib/state-paths.js";
+export * from "./lib/tool-signals.js";
+export * from "./lib/heavy-slots.js";
 export * from "./daemon-keys.js";
 export * from "./lib/bound-message.js";
 export * from "./drawer-resize.js";

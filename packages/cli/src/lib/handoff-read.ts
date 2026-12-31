@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { CaptainSessionRecord } from "./handoff-facts.js";
+import { reportDamaged } from "@squadrant/shared";
 
 export interface FoundHandoff {
   source: "live" | "archive";
@@ -132,7 +133,8 @@ export function findHandoff(vaults: string[]): FoundHandoff | null {
     try {
       const content = JSON.parse(fs.readFileSync(file, "utf-8")) as unknown;
       return { source, path: file, content, writtenAtMs: writtenAt(content, fs.statSync(file).mtimeMs) };
-    } catch {
+    } catch (e) {
+      reportDamaged("captains", file, e);
       return null;
     }
   };
@@ -171,6 +173,7 @@ function runsWriteHandoff(line: string): boolean {
     return Array.isArray(content) && content.some((b: { type?: string; name?: string; input?: { command?: unknown } }) =>
       b?.type === "tool_use" && b.name === "Bash" && typeof b.input?.command === "string" && /(^|[\s;&|/"'])write-handoff\.sh\b/.test(b.input.command));
   } catch {
+    // harmless: the last line may be half written
     return false;
   }
 }
@@ -184,6 +187,7 @@ export function describeSession(record: CaptainSessionRecord): SessionActivity {
     stat = fs.statSync(record.transcriptPath);
     text = fs.readFileSync(record.transcriptPath, "utf-8");
   } catch {
+    // harmless: the row says that the transcript is missing
     return { record, lastActivityMs: started, activeDays: [localDay(started)], wroteHandoff: false, transcriptMissing: true };
   }
   const days = new Set<string>([localDay(started), localDay(stat.mtimeMs)]);
@@ -198,7 +202,7 @@ export function describeSession(record: CaptainSessionRecord): SessionActivity {
       try {
         const t = (JSON.parse(line) as { customTitle?: unknown }).customTitle;
         if (typeof t === "string" && t) title = t;
-      } catch { /* skip */ }
+      } catch { /* harmless: the last line may be half written */ }
     } else if (!wroteHandoff && runsWriteHandoff(line)) wroteHandoff = true;
   }
   return { record, lastActivityMs: Math.max(stat.mtimeMs, started), activeDays: [...days].sort(), wroteHandoff, ...(title ? { title } : {}) };

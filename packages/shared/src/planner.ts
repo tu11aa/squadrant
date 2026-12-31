@@ -4,6 +4,7 @@
 // things by sending one `PlannerAction` (request `planner-do`). The commander, the CLI and the MCP tools use
 // exactly these two; the dashboard board (#1269) is meant to use them unchanged.
 import path from "node:path";
+import type { FaultCause } from "./patrol.js";
 import { isolatedConfigDir } from "./lib/state-paths.js";
 import { workspaceRoot } from "./workspace.js";
 
@@ -128,6 +129,8 @@ export interface PlannerOp {
   before?: PlannerHolder;
   /** answer: the picked row of the dialog. */
   option?: string;
+  /** compact (t86): before it works on what a review found, or in the middle of its work. Absent: before it builds its accepted plan. */
+  for?: "findings" | "work";
 }
 
 /** What squadrant itself found in the task's worktree when its session reported finished. */
@@ -151,6 +154,8 @@ export interface PlannerCheck {
   ci?: "green" | "none";
   /** The file with the pull request's title (first line) and body. */
   prText?: string;
+  /** Only on a card that Patrol made: what of its dangerous list the changed files are. Empty: looked, and nothing. */
+  dangers?: string[];
 }
 
 /** One step of a project's Done workflow: a command the daemon runs, or an instruction for the task's session. */
@@ -172,6 +177,8 @@ export interface PlannerRunStep extends PlannerWorkflowStep {
   reported?: true;
   /** The command that runs now: its process group and when that started, so that a daemon that comes back can end it. */
   proc?: { pid: number; start: string };
+  /** t86: a review that stopped the card: the blockers that are still open after their tries. */
+  blockers?: string[];
 }
 /**
  * Steps of the project's own that are being carried out for a task. `phase: "pre"`: the work passed the local gate,
@@ -228,7 +235,63 @@ export interface PlannerPlanReview {
  * t65: what the last review of the work that was completed left for the next one, which reads only what changed since
  * `sha`. `card`: digest of the card's text it was held against; `notes`: what it read and found in order.
  */
-export interface PlannerLastReview { sha: string; at: number; card: string; findings: string[]; notes: string }
+export interface PlannerLastReview {
+  sha: string; at: number; card: string; notes: string;
+  /** Only on cards reviewed before t86; since then the findings are in `PlannerTask.rounds`. */
+  findings?: string[];
+  /** Only for a card that Patrol made: does the reviewer call the fix safe? `unsafe`: why not. Absent: it did not say. */
+  safe?: boolean; unsafe?: string;
+}
+
+/** t86: `blocker` keeps the card from merging, `bug` can wait for a card of its own, `minor` is only written down. */
+export const FINDING_LEVELS = ["blocker", "bug", "minor"] as const;
+export type PlannerFindingLevel = (typeof FINDING_LEVELS)[number];
+/**
+ * One finding of a review, from the round it was made in until it is settled. `open`: the next review looks at it again.
+ * `follow-up`: it has a card of its own (`card`). `disproved`: a second agent showed that it is wrong. `noted`: minor.
+ */
+export interface PlannerFinding {
+  /** `F<n>`, over all rounds of the card. */
+  id: string;
+  level: PlannerFindingLevel;
+  /** Every place of it that the review named; empty when it named none. */
+  where: string;
+  what: string;
+  /** How to see that it is solved. */
+  check?: string;
+  /** The round that found it, and when. */
+  round: number;
+  at: number;
+  /** How many times its session was told to solve it. */
+  tries: number;
+  state: "open" | "fixed" | "follow-up" | "allowed" | "disproved" | "noted";
+  /** Another old place of this earlier finding. */
+  caseOf?: string;
+  /** The card that takes it over. */
+  card?: string;
+  /** The last word on it: what is still wrong, or why it is settled. */
+  says?: string;
+}
+/** t86: the reviews of a card. `n`: rounds so far, as their files are numbered; `loop`: rounds since the count began again. */
+export interface PlannerRounds { n: number; loop: number; findings: PlannerFinding[] }
+
+/**
+ * Patrol made this card for a fault of squadrant and started a healer for it. Patrol accepts a safe plan and says done
+ * for a safe fix by itself (`via: "patrol"`), on Manual too; anything else on it waits for the operator like any card.
+ */
+export interface PlannerFault {
+  id: string;
+  /** What the healer said about the cause; without it no plan is taken. */
+  cause?: FaultCause;
+  /** 1 or 2: after the second one the operator decides. */
+  attempt: number;
+  /** Its healer said that the operator is needed (no cause, dangerous): it cannot take that back itself. */
+  called?: string;
+  /** The operator decided something about this fix: from then on it is theirs, and Patrol accepts and ends nothing here. */
+  yours?: number;
+  /** The note of the first finished report of this attempt: a later one may only say why it is sent again. */
+  fix?: string;
+}
 
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
@@ -257,7 +320,7 @@ export interface PlannerTask {
   setup?: PlannerSetup;
   question?: PlannerQuestion;
   /** `proto`: a page, or a folder with an index.html. */
-  plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number };
+  plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number; /** The verdict of a healer's plan: exactly one of them, with the reason. */ safe?: string; danger?: string; /** Patrol accepted it, not the operator. */ acceptedBy?: "patrol" };
   planReview?: PlannerPlanReview;
   finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck; /** Its steps before review had one marked as the review by a fresh agent, and it passed. */ reviewed?: true };
   /** A crew's work was checked; kept until its signal arrives. */
@@ -268,10 +331,18 @@ export interface PlannerTask {
   /**
    * A step failed (`pre`: before review, `done`: of Done), or the base moved under work that waited for the operator
    * (`review`): the task's session was told and solves it. `n`: failures in a row; after 3 the operator decides, and the failed step stays in `finishing`. Gone
-   * when the steps are through.
+   * when the steps are through. `review`: the findings of a review were sent, which count for themselves (`rounds`)
+   * and leave `n` as it was.
    */
-  fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[] };
+  fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[]; review?: true };
   lastReview?: PlannerLastReview;
+  rounds?: PlannerRounds;
+  /**
+   * t86: the daemon made this card for what the reviews of `of` could not get solved, while that card belonged to `goal`,
+   * or such a card was merged into it. On a `PlannerCard` it is computed (t87): also for what the live check `of` a goal
+   * found, and `goal` is the one that `of` belongs to now.
+   */
+  followUp?: { of: string; goal?: string };
   /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. */
   doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean };
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
@@ -285,6 +356,7 @@ export interface PlannerTask {
   /** t35: when the work is finished, in the operator's words. */
   doneWhen?: string;
   unsure?: PlannerUnsure;
+  fault?: PlannerFault;
   /** t57: this card is the live check of its whole goal, made by automatic mode when the other cards were done. */
   checksGoal?: true;
   /** Steps before review that were left out because the card is unsure; they run when the operator says done. */
@@ -313,6 +385,8 @@ export interface PlannerTask {
   /** #1327: this card was dropped because its work went into that one. */
   mergedInto?: string;
   messages: PlannerMessage[];
+  /** t86: how large its context was when squadrant last set out to compact it at work; `asked`: it was told to end its turn for that. */
+  trim?: { tokens: number; asked?: true };
   /** The last thing the operator typed in this task's session (cut to a sane length). */
   operatorPrompt?: { at: number; text: string };
   /** Prompts the session scheduled for itself (a wakeup, a loop): nobody typed them when they arrive. */
@@ -395,6 +469,14 @@ export interface PlannerEvent {
   /** One plain sentence. */
   text: string;
   by: PlannerActor;
+  /** A failure (t81): the step it was in. */
+  step?: string;
+  /** What broke by itself, in words: a time limit, a crash, a tool that did not run. */
+  broke?: string;
+  /** What said no to the work, one entry per thing, without details. */
+  said?: string[];
+  /** t86: the step did what it is for and the operator decides now, as at a blocker of a review: no fault of squadrant. */
+  decision?: true;
 }
 
 export type PlannerEventKind =
@@ -414,7 +496,7 @@ export type PlannerEventKind =
   | "goal.proposed" | "goal.safer" | "goal.no-plan" | "goal.live-check" | "goal.check-asked" | "goal.checked" | "workflow.review-added"
   | "mode.changed" | "goal.included" | "goal.go" | "goal.excluded" | "task.parked" | "task.unparked" | "report.decided"
   | "run.started" | "run.paused" | "run.ended" | "settings.changed" | "workflow.saved"
-  | "patrol.ran" | "patrol.repaired" | "patrol.failed";
+  | "patrol.ran" | "patrol.repaired" | "patrol.failed" | "fault.cause";
 
 /** What a session says about its own work when it reports finished. */
 export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText?: string; worktree?: string }
@@ -464,7 +546,8 @@ export type PlannerAction =
   /** t35: "Run now". Refused on Manual. */
   | { type: "patrol.run" }
   // reports of the session that holds the task
-  | { type: "report.plan-ready"; id: string; note: string; path?: string; proto?: string; handoff?: string }
+  /** `safe` or `danger`, with the reason: only for a card that Patrol made for a fault, and there exactly one of them. */
+  | { type: "report.plan-ready"; id: string; note: string; path?: string; proto?: string; handoff?: string; safe?: string; danger?: string }
   /** `mustWait`: only the operator may answer it, also in automatic mode. */
   | { type: "report.ask"; id: string; question: string; mustWait?: boolean }
   /** A choice made for the operator while they are away. */
@@ -592,6 +675,8 @@ export interface PlannerGoalView extends PlannerGoal {
   daysLeft: number;
   /** Open and past its deadline: offer "carry over" or "let go". */
   leftOver: boolean;
+  /** t87: what its work left open and the operator has not decided about, also when it is reached. Not among `linked`; absent when there is none. */
+  followUps?: PlannerFollowUp[];
 }
 
 /** A running session of a project that holds no task. */
@@ -637,6 +722,8 @@ export interface PlannerBoard {
   patrolOff?: true;
 }
 export interface PlannerReportRow { project: string; id: string; title: string }
+/** `says`: which review or live check it came from. */
+export type PlannerFollowUp = PlannerReportRow & { says: string };
 type Says = PlannerReportRow & { says: string };
 /** t35: what one run did, decided and left, goal by goal: the report file and the Report view are made from it. */
 export interface PlannerRunReport {
@@ -656,6 +743,8 @@ export interface PlannerRunReport {
     redone: (PlannerReportRow & { sentBack: number; what: string[] })[];
     /** Cards that a session of one of the goal's cards created (crews' own cards are not among them). */
     filed: Says[];
+    /** t87: what its work left open; absent in reports from before, and when there is none. */
+    followUps?: PlannerFollowUp[];
     /** t57: the live check of the whole goal. `evidence`: the folder or report of the run. */
     live?: Partial<PlannerReportRow> & { says: string; evidence?: string };
     where?: PlannerWhere;
@@ -669,7 +758,7 @@ export interface PlannerRunRow {
   run: PlannerRunView;
   goals: { id: string; text: string; state: PlannerGoalState; live?: true; check?: PlannerVerdict }[];
   cards: PlannerReportRow[];
-  n: Record<"done" | "decided" | "waits" | "rest" | "unchecked" | "redone", number>;
+  n: Record<"done" | "decided" | "waits" | "rest" | "unchecked" | "redone" | "followUps", number>;
 }
 /** The last run as it stands now, and every run of the last 30 days, the last one too, newest first. */
 export interface PlannerRunHistory { last: PlannerRunReport | null; runs: PlannerRunRow[] }
@@ -715,6 +804,9 @@ export function plannerRoot(): string {
   if (!process.env.SQUADRANT_WORKSPACE_DIR && isolated) return path.join(isolated, "planner");
   return path.join(path.dirname(workspaceRoot()), "planner");
 }
+
+/** Patrol's reports, one file a day: the operator's documents too. */
+export const patrolReports = (): string => path.join(path.dirname(plannerRoot()), "patrol");
 
 /** The goal scope of a project: its group, or itself. */
 export function plannerScope(project: string, group?: string): string {

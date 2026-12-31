@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { decodeFrames, type AttachFrame, type AttachInbound } from "@squadrant/core";
 import { DAEMON_SOCK_PATH } from "@squadrant/shared";
+import { TabOutbox, typedText, type TypedLine } from "../lib/tab-outbox.js";
 
 function socketPath(): string {
   return process.env.SQUADRANTD_SOCK ?? DAEMON_SOCK_PATH;
@@ -92,6 +93,18 @@ export function formatReattachFailed(taskId: string): string {
   return chalk.red(`(reattach failed — re-run: squadrant crew attach ${taskId})`);
 }
 
+export function formatKept(): string {
+  return chalk.dim("(no connection — your line is kept and sent when the daemon is back)");
+}
+
+export function formatRefused(text: string, reason: string): string {
+  return chalk.red(`(not sent: ${reason})`) + `\n${text}`;
+}
+
+export function formatUnsent(texts: readonly string[]): string {
+  return chalk.red("(these lines were never confirmed — codex may not have them)") + `\n${texts.join("\n")}`;
+}
+
 export function formatGatePromoted(gateId: string): string {
   return chalk.dim(`(no client was attached; question promoted to gate ${gateId})`);
 }
@@ -142,9 +155,16 @@ export const crewAttachCommand = new Command("attach")
     let taskClosed = false;
     let disconnecting = false;
 
-    // Mutable send ref — updated on each new connection so readline/SIGINT always
-    // writes to the current socket. Noop during backoff gaps.
+    // Mutable send ref — updated on each new connection so SIGINT always writes to
+    // the current socket. Noop during backoff gaps: a late interrupt would stop the wrong turn.
     let send: (m: AttachInbound) => void = () => {};
+    // What is typed goes through here: it survives a gap (t121).
+    const outbox = new TabOutbox();
+    const leave = (code: number): void => {
+      const texts = outbox.unsent().map(typedText);
+      if (texts.length) process.stderr.write(formatUnsent(texts) + "\n");
+      process.exit(code);
+    };
 
     // --- Renderer state (persists across reconnects) ---
     let pendingRequestId: number | undefined;
@@ -163,6 +183,9 @@ export const crewAttachCommand = new Command("attach")
       if (disconnecting) return; // guard: error fires before close in Node.js
       disconnecting = true;
       send = () => {}; // noop until next connect()
+      outbox.disconnected();
+      // The question was the daemon's: after a restart it is gone, and the next line is for codex (t127).
+      pendingRequestId = undefined;
 
       if (errorMsg) {
         process.stderr.write(`\n${chalk.red(`(socket error: ${errorMsg})`)}\n`);
@@ -171,7 +194,7 @@ export const crewAttachCommand = new Command("attach")
       if (taskClosed) {
         // Task ended cleanly via "closed" frame — no retry needed.
         process.stderr.write("\n" + formatConnectionClosed() + "\n");
-        process.exit(0);
+        leave(0);
         return;
       }
 
@@ -195,7 +218,7 @@ export const crewAttachCommand = new Command("attach")
       totalSpentMs += delay;
       if (totalSpentMs > RETRY_BUDGET_MS) {
         process.stderr.write(formatReattachFailed(taskId) + "\n");
-        process.exit(1);
+        leave(1);
         return;
       }
 
@@ -272,7 +295,16 @@ export const crewAttachCommand = new Command("attach")
           framesReceived += 1;
           process.stdout.write("\n" + (attachedOnce ? formatReattached() : formatAttached()) + "\n> ");
           attachedOnce = true;
+          outbox.connected(send, f.receipts === true);
           break;
+        case "taken":
+          outbox.confirmed(f.n);
+          break;
+        case "refused": {
+          const line = outbox.confirmed(f.n);
+          if (line) process.stdout.write("\n" + formatRefused(typedText(line), f.reason) + "\n> ");
+          break;
+        }
         case "closed":
           taskClosed = true;
           process.stdout.write("\n" + formatClosed(f.reason) + "\n");
@@ -285,15 +317,18 @@ export const crewAttachCommand = new Command("attach")
     connect();
 
     const rl = createInterface({ input: process.stdin, terminal: false });
+    const type = (line: TypedLine): void => {
+      if (!outbox.add(line)) process.stdout.write(formatKept() + "\n> ");
+    };
     rl.on("line", (text) => {
       if (pendingRequestId != null) {
         const lower = text.toLowerCase();
         const decision = lower.startsWith("approve") ? "approve" : lower.startsWith("deny") ? "deny" : undefined;
-        send({ op: "answer", taskId, requestId: pendingRequestId, payload: { text, decision } });
+        type({ op: "answer", taskId, requestId: pendingRequestId, payload: { text, decision } });
         pendingRequestId = undefined;
         if (state === "awaiting-input" || state === "blocked") state = "working";
       } else {
-        send({ op: "say", taskId, text });
+        type({ op: "say", taskId, text });
       }
     });
     process.on("SIGINT", () => send({ op: "interrupt", taskId }));

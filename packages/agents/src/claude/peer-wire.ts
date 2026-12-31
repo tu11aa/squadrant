@@ -85,14 +85,14 @@ export function writeLine(
 
     const sock = deps.connect(socketPath);
     const timer = setTimeout(() => {
-      try { sock.destroy(); } catch { /* best-effort */ }
+      try { sock.destroy(); } catch { /* harmless: the socket is closed already */ }
       done({ ok: false, reason: "transport", error: `timeout after ${deps.timeoutMs ?? DEFAULT_TIMEOUT_MS}ms` });
     }, deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
     sock.on("connect", () => {
       sock.write(line, () => {
         clearTimeout(timer);
-        try { sock.end(); } catch { /* best-effort */ }
+        try { sock.end(); } catch { /* harmless: the socket is closed already */ }
         done({ ok: true });
       });
     });

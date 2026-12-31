@@ -5,13 +5,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveCurrentProject, shellQuote } from "@squadrant/core";
-import { loadConfig, type SquadrantConfig } from "@squadrant/shared";
+import { isCrash, reportFault, loadConfig, type SquadrantConfig } from "@squadrant/shared";
 import { detectTrailingQuestion } from "@squadrant/agents";
 import {
   actor, addItem, allRoots, catalogExists, folderOf, isSkipped, loadKinds, locate, newDocuments, openStore, requireSqlite, type Ctx, type Item, type Kinds, type Place,
 } from "@squadrant/workspace-catalog";
 import { documentRoots } from "./document-roots.js";
 import { thisHookIsChildClaude } from "./captain-own-session.js";
+
+/** A catalog that is locked for a moment (SQLite 5) or a Node without SQLite is no fault. */
+function failed(what: string, error: unknown): void {
+  const { errcode } = error as { errcode?: number };
+  if (errcode === undefined ? isCrash(error) : errcode !== 5) reportFault({ area: "documents", what, error });
+}
 
 export const WORKSPACE_HOOK_SUB = "workspace-record";
 
@@ -45,7 +51,7 @@ export function recordWrittenFile(payload: unknown, env: NodeJS.ProcessEnv): str
       if (quiet || !created || !item.inbox || inRepository(file, at.root.path) || toldBefore(ctx, item)) return;
       return suggestion(item, locate({ roots }, item.location)?.rel ?? item.location, kinds);
     } finally { store.close(); }
-  } catch { /* fail-open: a hook must never disturb the session */ }
+  } catch (error) { failed("a document that was written is not in the catalog", error); /* a hook must never disturb the session */ }
 }
 
 /** Did this session already add an unsorted document to the same folder? The catalog remembers, so nothing else has to. */
@@ -110,7 +116,10 @@ const DOCUMENT = /\.(md|html?|pdf|docx|xlsx|csv)$/i;
 /** One line for the first document a session writes to a temp folder. An empty marker beside it remembers the session. */
 function tempHint(file: string, session: string): string | undefined {
   if (!DOCUMENT.test(file) || !(TEMP.some((t) => t.test(file)) || file.startsWith(os.tmpdir() + path.sep)) || inRepository(file)) return;
-  fs.writeFileSync(path.join(os.tmpdir(), `squadrant-temp-hint-${session.replace(/[^\w-]/g, "")}`), "", { flag: "wx" }); // there already: throws, so it stays silent
+  try { fs.writeFileSync(path.join(os.tmpdir(), `squadrant-temp-hint-${session.replace(/[^\w-]/g, "")}`), "", { flag: "wx" }); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return; // harmless: this session was told before
+    throw e;
+  }
   return 'Files here get deleted. To keep this one, write it to the path from: squadrant workspace new --kind <kind> --project <project> --title "<title>"';
 }
 
@@ -160,7 +169,7 @@ export function toolCalls(transcript: string): Call[] {
           if (c) { c.end = at; c.failed = b.is_error === true; c.out = b.content; }
         }
       }
-    } catch { /* the cut first line of the tail, or a line of another shape */ }
+    } catch { /* harmless: the cut first line of the tail, or a line of another shape */ }
   }
   return [...calls.values()];
 }
@@ -226,7 +235,7 @@ export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild:
       });
       return docs.length && !isChild() ? turnEndText(docs, kinds) : undefined;
     } finally { store.close(); }
-  } catch { return; } // fail-open: a session can always stop
+  } catch (error) { failed("the documents of a turn were not looked at", error); return; } // fail-open: a session can always stop
 }
 
 function turnEndText(docs: (Item & { rel: string })[], kinds: Kinds): string {
@@ -261,5 +270,5 @@ export function sessionStartText(payload: unknown, env: NodeJS.ProcessEnv): stri
       ...(features.length ? [`Features of ${project}: ${features.join(", ")}`] : []),
     ].join("\n");
     return text.length > START_MAX ? text.slice(0, START_MAX - 1) + "…" : text;
-  } catch { return; } // fail-open
+  } catch (error) { failed("a session was not told of the kinds of documents", error); return; } // fail-open
 }

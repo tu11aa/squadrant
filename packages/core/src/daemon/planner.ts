@@ -1,6 +1,6 @@
 // #1298: the planner wired to the daemon's own parts.
 import { statSync } from "node:fs";
-import { DEFAULT_CONFIG_PATH, loadProjectOverride, plannerRoot, resolveCaptainCrewTier, resolveVerifyGate, saveConfig, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
+import { reportFault, DEFAULT_CONFIG_PATH, loadProjectOverride, patrolReports, plannerRoot, resolveCaptainCrewTier, resolveContextBudget, resolveVerifyGate, saveConfig, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
 import { contextTokens, readClaudeContext } from "../context-meter.js";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
@@ -19,7 +19,7 @@ function configByMtime(): () => SquadrantConfig {
   let seen: { mark: string; cfg: SquadrantConfig } | undefined;
   return () => {
     let mark = "";
-    try { const s = statSync(DEFAULT_CONFIG_PATH); mark = `${s.mtimeMs}:${s.size}:${s.ino}`; } catch { /* no file: the defaults */ }
+    try { const s = statSync(DEFAULT_CONFIG_PATH); mark = `${s.mtimeMs}:${s.size}:${s.ino}`; } catch { /* harmless: no file: the defaults */ }
     if (seen?.mark !== mark) seen = { mark, cfg: loadConfigOrLastGood() };
     return seen.cfg;
   };
@@ -56,6 +56,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     stateRoot, log, toCommander,
     wakeCommander: (project, text, from) => wakeCommander(ctx, project, () => toCommander(project, text, from)),
     docsRoot: plannerRoot(),
+    patrolReports: patrolReports(),
     config: configByMtime(),
     now: () => Date.now(),
     power: createPower(),
@@ -71,13 +72,15 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     },
     host: () => ctx.plannerHost,
     plugin: () => ctx.plugin,
+    compactCrew: async (project, crewTaskId, keep) => (ctx.compactCrewNow ? ctx.compactCrewNow(project, crewTaskId, keep) : "the daemon has no way to compact a crew"),
+    budget: (project) => resolveContextBudget(loadConfigOrLastGood().defaults.contextBudget, loadProjectOverride(project)),
     intoRole: (project, task) => ctx.plannerIntoRole?.(project, task),
     toOperator: (project, task, text) => noticeOperator(ctx, project, task, text),
     morning: (project, text) => {
       ctx.telegramBridge?.pushRaw(project, text);
       // `unknown` is a commander the daemon has not heard from since its own start. None at all: nobody to tell it.
       const a = ctx.activity.get(`captain:${project}`)?.activity;
-      if (a && a !== "ended" && a !== "gone") void toCommander(project, `Morning. Tell the operator this in short, with what waits first:\n\n${text}`).catch(() => {});
+      if (a && a !== "ended" && a !== "gone") void toCommander(project, `Morning. Tell the operator this in short, with what waits first:\n\n${text}`).catch((error) => reportFault({ area: "messages", what: "the morning report did not reach the commander", error, project, first: true }));
     },
     crewTier: (project) => resolveCaptainCrewTier(loadProjectOverride(project)),
     verifyGate: (project) => resolveVerifyGate(loadConfigOrLastGood().defaults.verifyGate, loadProjectOverride(project)),

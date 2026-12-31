@@ -203,6 +203,8 @@ describe("terminal 409 stop self-heals (#850)", () => {
     await vi.waitFor(() => expect(bridge.health().polling).toBe(false));
     await tick(60);
     expect(getUpdates).toHaveBeenCalledTimes(6);
+    const inbox = path.join(stateRoot, "patrol", "inbox");
+    expect(fs.readdirSync(inbox).map((f) => (JSON.parse(fs.readFileSync(path.join(inbox, f), "utf-8")) as { what: string }).what)).toEqual(["nothing comes in from Telegram: another program reads the messages of this bot"]);
   });
 
   it("recovers to a live poll when the competing consumer goes away", async () => {

@@ -66,7 +66,7 @@ export class CodexAppServerSource implements LifecycleSource {
    *
    * All events that carry lifecycle meaning for a codex crew are mapped to a
    * LifecycleSnapshot and reported. Events that are terminal signals (task.done,
-   * task.cancelled, task.blocked) or notify-only (task.stalled, task.quiet, etc.)
+   * task.cancelled, task.blocked) or notify-only (task.quiet, etc.)
    * are ignored — terminal state still comes exclusively from `squadrant crew signal`
    * (anti-#2576 invariant).
    */
@@ -118,7 +118,7 @@ function toSnapshot(ev: ControlEvent): LifecycleSnapshot | null {
 
     // ── terminal / notify-only — ignored ────────────────────────────────────
     // task.done, task.blocked, task.cancelled: terminal state from crew signal only.
-    // task.session, task.stalled, task.quiet, task.idle, task.timeout, etc.: no-op.
+    // task.session, task.quiet, task.idle, task.timeout, etc.: no-op.
     default:
       return null;
   }

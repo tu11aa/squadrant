@@ -1,6 +1,6 @@
 # Live check: squadrant
 
-Template version of `review.html`: 2. Tool version: 1.
+Template version of `review.html`: 3. Tool version: 2.
 
 Built with the `live-check` skill (`plugin/skills/live-check/`). First page covered: the dashboard's Documents tab. A later page adds its own steps file beside its code; the command stays this one.
 
@@ -8,7 +8,7 @@ Built with the `live-check` skill (`plugin/skills/live-check/`). First page cove
 
 | # | Question | Answer |
 |---|---|---|
-| 1 | Surface | The Documents tab: cards, list and tree; search and filters; the drawer; the sort, new kind and add link dialogs. A check is a thing a person does there and what must be true after. |
+| 1 | Surface | The Documents tab: cards, list and tree; search and filters; the drawer; the sort and add link dialogs; the Settings view with its kind and group dialogs. A check is a thing a person does there and what must be true after. |
 | 2 | Layers | One: the web server with the real Documents panel on a made-up workspace. The shell around it, the daemon and the terminal commands are not covered. |
 | 3 | Run and isolate | The server runs in the check's own process on a free port, with `HOME`, the workspace and the config inside a new temp folder. Node's permission rules allow writes only there, in the run folder and in this folder. No daemon, no other instance is reused. |
 | 4 | Drive | The installed Chrome over its DevTools port (`browser.mjs`). No new dependency. |
@@ -40,7 +40,7 @@ Ids and what each asserts are in the steps file (`CHECKS`); the general ones are
 |---|---|---|
 | `gen-*` | measured | no errors, no failed or outside request, no placeholder text, no overflow, no blank cell, no badge or chip that wraps or breaks inside a word |
 | `list-*`, `view-*` | measured | what is shown equals what the catalog holds |
-| `drawer-*`, `sort-*`, `add-*` | measured | the saved result in the catalog or `kinds.yaml`, not only that something appeared |
+| `drawer-*`, `sort-*`, `add-*`, `settings-*` | measured | the saved result in the catalog or `kinds.yaml`, not only that something appeared |
 | `shape-*`, `web-starting` | measured | features, From, documents inside folders, PR and task, the shown count, the starting page. Expected outcomes come from the document shape design and the page brief, not from the page's code |
 | `drop-*` | measured | on disk: the copy is in its place under the right name, the original is unchanged, the same name gives `-2`, Undo removes only that one, a refused file is named, another Origin is refused |
 | `safety-*` | measured | a document's script runs nowhere; the server's process cannot write outside its folders |
@@ -51,7 +51,7 @@ Every take also plants one fault in the served page (`outside-click`) and expect
 
 ## Review page
 
-This folder's `review.html` is a copy of the skill's template. It uses the "FOR YOU" status (`ask`, with more than one picture) for the questions only a person can answer, and keeps pairs and new features under "Needs your eyes" on a clean take.
+This folder's `review.html` is a copy of the skill's template. The page of a run holds its pictures and its log, so it opens from the planner board and the Documents tab too, and each check carries its console and network lines behind "Debug details" (the server runs in the tool's own process and keeps no log). It uses the "FOR YOU" status (`ask`, with more than one picture) for the questions only a person can answer, and keeps pairs and new features under "Needs your eyes" on a clean take.
 
 ## Safety
 

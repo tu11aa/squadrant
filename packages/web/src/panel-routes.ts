@@ -1,7 +1,8 @@
 // GET /panel/<id>[/] returns the panel's page(); GET /panel/<id>/<path> returns
 // its get(); POST /panel/<id>/act runs its act(). Every call runs behind the guard.
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
-import type { DashboardPanel, PanelActResult } from "@squadrant/shared";
+import { changeHeavy, loadConfig, saveConfig, type DashboardPanel, type PanelActResult } from "@squadrant/shared";
+import { panelFailed, takePageFault, withFaults } from "./page-faults.js";
 import { errorPage, errorStatus, errorText, guard, withTheme } from "./panels.js";
 
 // No page may reach the network: only inline content and, for the panel's own
@@ -44,6 +45,7 @@ export async function servePanel(panels: DashboardPanel[], url: string, res: Ser
   try {
     path = decodeURIComponent(match[2] ?? "");
   } catch {
+    // harmless: a wrong address; the reader gets a 404
     res.writeHead(404).end();
     return;
   }
@@ -56,9 +58,10 @@ export async function servePanel(panels: DashboardPanel[], url: string, res: Ser
       html = await guard(() => panel.page(), ms);
     } catch (err) {
       status = errorStatus(err);
+      if (status === 500) panelFailed(panel.title, "be shown", err);
       html = errorPage(panel.title, errorText(err));
     }
-    send(res, status, "text/html; charset=utf-8", withTheme(html, theme), PAGE_CSP);
+    send(res, status, "text/html; charset=utf-8", withFaults(withTheme(html, theme)), PAGE_CSP);
     return;
   }
 
@@ -71,6 +74,7 @@ export async function servePanel(panels: DashboardPanel[], url: string, res: Ser
     const own = reply.folder ? ` http://${headers.host}/panel/${panel.id}/${path.slice(0, path.lastIndexOf("/") + 1).split("/").map(encodeURIComponent).join("/")}` : "";
     send(res, 200, reply.contentType, reply.body, active ? FILE_CSP + own : undefined);
   } catch (err) {
+    panelFailed(panel.title, "read what was asked", err, true);
     send(res, errorStatus(err), "text/plain; charset=utf-8", errorText(err));
   }
 }
@@ -98,8 +102,43 @@ function parseAction(body: string): { action: string; input: unknown } | null {
     const data = JSON.parse(body) as { action?: unknown; input?: unknown } | null;
     return typeof data?.action === "string" ? { action: data.action, input: data.input } : null;
   } catch {
+    // harmless: text from outside; the sender gets a 400
     return null;
   }
+}
+
+/** Why a post is refused, if it is. */
+function foreign(req: IncomingMessage): [number, string] | undefined {
+  if (req.headers.origin !== `http://${req.headers.host}`) return [403, "Only the dashboard's own pages can change things."];
+  if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") return [415, "An action must be sent as JSON."];
+  return undefined;
+}
+
+/** A script error of one of our pages, behind the same checks as an action. */
+export async function servePageFault(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const no = foreign(req);
+  if (no) { req.resume(); res.writeHead(no[0]).end(); return; }
+  const body = await readBody(req, 16 * 1024);
+  res.writeHead(body !== null && takePageFault(body) ? 204 : 400).end();
+}
+
+/** POST /slots: a change of the test slots' settings, from the box in System > Live. True when it was saved. */
+export async function serveSlotsChange(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  const answer = (status: number, message: string) => { send(res, status, "application/json", JSON.stringify({ ok: status === 200, message })); return status === 200; };
+  const no = foreign(req);
+  if (no) { req.resume(); return answer(...no); }
+  const body = await readBody(req, 16 * 1024);
+  try {
+    const change = JSON.parse(body ?? "null") as Record<string, unknown> | null;
+    if (typeof change !== "object" || change === null) return answer(400, "That is not a change.");
+    const config = loadConfig();
+    changeHeavy(config, change);
+    saveConfig(config);
+  } catch (e) {
+    // harmless: told to the person in the box; a config that cannot be read or saved was reported where that happened
+    return answer(400, (e as Error).message);
+  }
+  return answer(200, "Saved.");
 }
 
 /**
@@ -115,8 +154,8 @@ export async function servePanelAction(panels: DashboardPanel[], id: string, req
     answer(status, { ok: false, message });
   };
 
-  if (req.headers.origin !== `http://${req.headers.host}`) return refuse(403, "Only the dashboard's own pages can change things.");
-  if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") return refuse(415, "An action must be sent as JSON.");
+  const no = foreign(req);
+  if (no) return refuse(...no);
   const panel = panels.find((p) => p.id === id);
   if (!panel?.act) return refuse(404, "There is no such action.");
 
@@ -129,11 +168,12 @@ export async function servePanelAction(panels: DashboardPanel[], id: string, req
     const result = await guard(async () => {
       const r = await panel.act!(asked.action, asked.input);
       if (typeof r?.ok !== "boolean" || typeof r.message !== "string") throw new Error(`${panel.title} gave no result`);
-      return { ok: r.ok, message: r.message, ...(typeof r.id === "string" ? { id: r.id } : {}), ...(Array.isArray(r.open) ? { open: r.open } : {}) };
+      return { ok: r.ok, message: r.message, ...(typeof r.id === "string" ? { id: r.id } : {}), ...(Array.isArray(r.open) ? { open: r.open } : {}), ...(typeof r.deletes === "number" ? { deletes: r.deletes } : {}), ...(typeof r.mark === "string" ? { mark: r.mark } : {}) };
     }, ms);
     answer(200, result);
   } catch (err) {
     const status = errorStatus(err);
+    panelFailed(panel.title, "do what was asked", err, true);
     answer(status, { ok: false, message: errorText(err) + (status === 504 ? "; it may still finish" : "") });
   }
 }

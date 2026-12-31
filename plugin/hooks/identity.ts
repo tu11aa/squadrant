@@ -8,6 +8,8 @@ export interface PluginHello {
   taskId?: string;
   threadId?: string;
   side?: string;
+  /** By it the hooks of a session that is no crew find its tool mark. */
+  paneKey?: string;
   sessionId?: string;
   claudeVersion?: string;
   verbs: string[];
@@ -19,7 +21,7 @@ export function buildHello(env: Env, extra: { sessionId?: string; claudeVersion?
   // #1266: a background session has the environment of whichever session started Claude Code's supervisor, so its role
   // is another session's: it would take that one's messages and compacts.
   if (env("CLAUDE_CODE_SESSION_KIND") === "bg") return null;
-  const base = { protocol: 1, sessionId: extra.sessionId, claudeVersion: extra.claudeVersion };
+  const base = { protocol: 1, sessionId: extra.sessionId, claudeVersion: extra.claudeVersion, ...(env("SQUADRANT_PANE_KEY") ? { paneKey: env("SQUADRANT_PANE_KEY") } : {}) };
   const taskId = env("SQUADRANT_CREW_TASK_ID");
   if (taskId) return { ...base, role: "crew", taskId, project: env("SQUADRANT_CREW_PROJECT"), verbs: ["compact", "submit"] };
   const role = env("SQUADRANT_ROLE");

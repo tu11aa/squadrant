@@ -45,7 +45,7 @@ describe("writePerCrewSettings", () => {
     expect(stopCmd).toContain("Stop");
   });
 
-  it("includes a PostToolUse liveness hook (mid-turn heartbeat → fixes false CREW STALLED)", () => {
+  it("includes a PostToolUse liveness hook (mid-turn heartbeat → fixes false stall)", () => {
     const out = writePerCrewSettings({ stateRoot: tmp, project: "alpha", taskId: "tid-1" });
     const json = JSON.parse(fs.readFileSync(out, "utf-8"));
     expect(Array.isArray(json.hooks.PostToolUse)).toBe(true);

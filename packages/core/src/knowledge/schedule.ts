@@ -3,7 +3,7 @@
 // KB's homeProject captain); it never spawns a crew. Everything here is deterministic and clock-injected.
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_RECONCILE, kbConfigs, resolveKbConfig, type KnowledgeSourceEntry, type ReconcileConfig, type SquadrantConfig } from "@squadrant/shared";
+import { reportDamaged, DEFAULT_RECONCILE, kbConfigs, resolveKbConfig, type KnowledgeSourceEntry, type ReconcileConfig, type SquadrantConfig } from "@squadrant/shared";
 import { detectChange, expandSource, readState } from "./ingest.js";
 import { loadKbRules } from "./layers.js";
 import { kbDir } from "./paths.js";
@@ -28,7 +28,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const scheduleFile = (stateRoot: string) => path.join(stateRoot, "knowledge-schedule.json");
 
 export function readSchedule(stateRoot: string): Schedule {
-  try { return JSON.parse(fs.readFileSync(scheduleFile(stateRoot), "utf8")) as Schedule; } catch { return {}; }
+  try { return JSON.parse(fs.readFileSync(scheduleFile(stateRoot), "utf8")) as Schedule; } catch (e) { reportDamaged("knowledge", scheduleFile(stateRoot), e, { stateRoot }); return {}; }
 }
 export function writeSchedule(stateRoot: string, s: Schedule): void {
   fs.mkdirSync(stateRoot, { recursive: true });

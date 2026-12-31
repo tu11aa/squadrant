@@ -9,11 +9,11 @@ import { readFileSync, statSync, existsSync } from "node:fs";
 import { buildContext, tickKnowledgeSchedule, maybeRunProfileBridge, bootProfileBridge } from "@squadrant/core";
 import { createAttach } from "@squadrant/core";
 import { startDaemon } from "@squadrant/core";
-import { shellQuote } from "@squadrant/core";
 import { isDaemonSocketLive } from "@squadrant/core";
 import { captainTranscriptPath } from "./lib/captain-context.js";
 import { resendFirstTurnViaModule } from "./lib/first-turn-resend.js";
-import { appendCaptainMessage, readCursor, createTelegramClient, createTelegramBridge, createEnsureCaptainAlive, writeExitMarker, createRouterService, shouldBuildRouterService, createInboundLifecycle, createCaptainPaneReader, notePaneScreen } from "@squadrant/core";
+import { writeExitMarker } from "@squadrant/patrol";
+import { appendCaptainMessage, readCursor, createTelegramClient, createTelegramBridge, createEnsureCaptainAlive, createRouterService, shouldBuildRouterService, createInboundLifecycle, createCaptainPaneReader, notePaneScreen } from "@squadrant/core";
 import { reduceLifecycle } from "@squadrant/core";
 import type { TelegramBridge } from "@squadrant/core";
 import type { LifecycleSnapshot, LifecycleSourceDeps } from "@squadrant/core";
@@ -32,15 +32,19 @@ import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerS
 import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
 import {
   loadConfig, reportFault, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
-  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, linkEntrySkills, runtimeDir, slotTabTitles, workspaceTitles } from "@squadrant/shared";
+  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, linkEntrySkills, runtimeDir, slotTabTitles, workspaceTitles,
+  reportDamaged, toolMarksDir,
+} from "@squadrant/shared";
 import { loadConfigOrLastGood } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
 import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
+import { hookCliCmd } from "./lib/hook-command.js";
+import { removeCrewHookLeftoversAtStart } from "./lib/crew-hook-leftovers.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
 import { createWorkspaceTick } from "./lib/workspace-tick.js";
-import { createDashboardSupervisor, dashboardSetting, spawnDashboard, DASHBOARD_TICK_MS } from "./lib/dashboard-child.js";
+import { changedAt, createDashboardSupervisor, dashboardSetting, spawnDashboard, DASHBOARD_TICK_MS } from "./lib/dashboard-child.js";
 import { saveDecisionDocument } from "./lib/thread-decision-doc.js";
 import { runReactorTick } from "./lib/reactor/tick.js";
 import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } from "./lib/reactor/config.js";
@@ -48,6 +52,7 @@ import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
 import { buildCaptainChannelsWithRetry, resolveCaptainSocket } from "./lib/captain-channel-factory.js";
 import { buildCaptainRestartHost } from "./lib/captain-restart-host.js";
 import { buildPlannerHost } from "./lib/planner-host.js";
+import { codeOf, runningVersion } from "./lib/running-version.js";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 // Bundled CLI bin sits next to this daemon entry (dist/index.js · dist/squadrantd.js).
@@ -58,9 +63,11 @@ function readPkgVersion(): string {
   try {
     const pkgPath = join(dirname(SELF_PATH), "..", "package.json");
     return (JSON.parse(readFileSync(pkgPath, "utf-8")).version as string) ?? "unknown";
-  } catch { return "unknown"; }
+  } catch { /* harmless: the version is shown as unknown */ return "unknown"; }
 }
 const PKG_VERSION = readPkgVersion();
+/** The file this daemon was started from; an update can put another one in its place while it runs. */
+const SELF_CODE = codeOf(SELF_PATH);
 
 export type ListSurfacesFn = (wsId: string) => Promise<PaneRef[]>;
 
@@ -123,6 +130,7 @@ function buildTelegramBridge(
         const parsed = JSON.parse(readFileSync(DEFAULT_CONFIG_PATH, "utf8")) as { projects?: Record<string, unknown> };
         return Object.keys(parsed.projects ?? {});
       } catch {
+        // harmless: undefined means that no link is removed
         return undefined;
       }
     },
@@ -221,6 +229,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   const codexAppServerSource = new CodexAppServerSource();
 
   const codexDriver = opts.codexDriver ?? new CodexInteractiveDriver({
+    record: (taskId) => ctx.store.listAll().find((r) => r.id === taskId),
     emit: (ev) => {
       const found = ctx.store.listAll().find((r) => r.id === ev.id);
       if (!found) return;
@@ -238,7 +247,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
         ctx.broadcast(ev.id, { type: "approval-requested", taskId: ev.id, requestId: ev.requestId, question: ev.question, kind: ev.kind } as AttachFrame);
         ctx.schedulePromotion(ev.id, ev.requestId, "approval", ev.question);
       } else if (ev.type === "task.reattached")
-        ctx.broadcast(ev.id, { type: "reattached", taskId: ev.id } as AttachFrame);
+        ctx.broadcast(ev.id, { type: "reattached", taskId: ev.id, receipts: true } as AttachFrame);
       codexAppServerSource.observe(ev);
     },
   });
@@ -301,7 +310,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       try {
         const cfg = JSON.parse(readFileSync(join(stateRoot, rec.project, taskId, "opencode.json"), "utf8"));
         return cfg?.permission?.bash === "ask" && cfg?.permission?.edit === "ask";
-      } catch { return false; }
+      } catch (e) { reportDamaged("gate", join(stateRoot, rec.project, taskId, "opencode.json"), e, { stateRoot, project: rec.project }); return false; }
     },
     log,
   });
@@ -324,7 +333,8 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     hookInstall: {
       // #872: absolute node + CLI paths — Claude runs hooks via /bin/sh with its
       // own PATH, which often lacks a version-managed Node's global bin.
-      cliCmd: `${shellQuote(process.execPath)} ${shellQuote(CLI_BIN)}`,
+      cliCmd: hookCliCmd(dirname(CLI_BIN)),
+      toolMarks: toolMarksDir(),
       claudeEnv: loadConfigOrLastGood().defaults.claudeEnv,
       // #P6 (§15#5): only an explicit gate mode "on" lets squadrant remove a
       // foreign auto-gate PermissionRequest handler; auto/absent leaves it alone.
@@ -409,7 +419,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     // t35: a step of done.yaml runs this CLI, not whichever 'squadrant' is on the PATH (a dev daemon's least of all).
     process.env.SQUADRANT_CLI = CLI_BIN;
     // t57: a daemon that runs from a checkout is no build: its version says nothing about its commit.
-    const version = SELF_PATH.includes(`${sep}node_modules${sep}`) ? { running: PKG_VERSION, installed: readPkgVersion } : undefined;
+    const version = SELF_PATH.includes(`${sep}node_modules${sep}`) ? { running: () => runningVersion(PKG_VERSION, readPkgVersion, SELF_CODE, SELF_PATH), installed: readPkgVersion } : undefined;
     ctx.plannerHost = buildPlannerHost(ctx, { cliBin: CLI_BIN, ...(version ? { version } : {}), projects: () => loadConfigOrLastGood().projects });
     ctx.captainRestartHost = buildCaptainRestartHost({ cliBin: CLI_BIN, captainSocket: captainSocketFor });
     ctx.captainChannelMode = () => resolveCaptainChannelMode(loadConfigOrLastGood().defaults);
@@ -541,6 +551,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     // the projected squadrant skills on boot so a version update is reflected
     // before any opencode captain/crew session starts and scans for skills.
     // #1046: global, so production-only — an isolated daemon leaves it alone.
+    removeCrewHookLeftoversAtStart(() => store.listAll(), log);
     if (!isolatedConfigDir()) {
       try { syncShippedOpencodeSkills({ pkgRoot: join(dirname(SELF_PATH), "..") }); }
       catch (e) { log(`opencode skills sync failed: ${(e as Error).message}`); }
@@ -720,11 +731,11 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
 
   const origStop = h.stop.bind(h);
   h.stop = async (reason?: string) => {
-    try { nativeHookSource.stop(); } catch { /* best-effort */ }
-    try { codexAppServerSource.stop(); } catch { /* best-effort */ }
-    try { claudePeerRegistrySource.stop(); } catch { /* best-effort */ }
-    try { claudeActivityAdapter.stop(); } catch { /* best-effort */ }
-    try { eventsSource.stop(); } catch { /* best-effort */ }
+    try { nativeHookSource.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+    try { codexAppServerSource.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+    try { claudePeerRegistrySource.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+    try { claudeActivityAdapter.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+    try { eventsSource.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
     return origStop(reason);
   };
 
@@ -816,7 +827,7 @@ export function isMonorepoCheckout(scriptPath: string, dirExists: (p: string) =>
 export function isLinkedWorktree(
   scriptPath: string,
   statFile: (p: string) => { isFile: boolean } | undefined = (p) => {
-    try { return { isFile: statSync(p).isFile() }; } catch { return undefined; }
+    try { return { isFile: statSync(p).isFile() }; } catch { /* harmless: no such path is no worktree */ return undefined; }
   },
 ): boolean {
   const dotGit = join(dirname(resolve(scriptPath)), "..", ".git");
@@ -886,6 +897,7 @@ if (process.argv[1] && process.argv[1].endsWith("squadrantd.js")) {
       log: (m) => process.stderr.write(`[squadrantd] ${new Date().toISOString()} ${m}\n`),
       setting: () => dashboardSetting(loadConfigOrLastGood().defaults, isolatedConfigDir() !== null),
       spawn: (port) => spawnDashboard(CLI_BIN, port),
+      code: () => changedAt(CLI_BIN),
     });
     dashboard.tick();
     setInterval(() => dashboard.tick(), DASHBOARD_TICK_MS).unref();

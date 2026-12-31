@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { workspacePath, CONFIG_DIR } from "@squadrant/shared";
 import { readNewestArchivedHandoff } from "./handoff-archive.js";
+import { reportPart } from "./cli-failure.js";
 
 export const COMPACT_NOTE = "Context was just compacted. This is your handoff; continue from nextSteps.";
 
@@ -34,6 +35,7 @@ export function compactHandoffContext(
   try {
     handoff = fs.readFileSync(file, "utf-8");
   } catch {
+    // harmless: there is none, and the newest archived one is given instead
     const archived = readNewestArchivedHandoff(dir, Date.now(), false);
     if (archived) {
       handoff = JSON.stringify(archived.content, null, 2);
@@ -63,7 +65,7 @@ function boundedHandoff(raw: string, project: string, file: string, budget: numb
   try {
     const o = JSON.parse(raw);
     session = (o?.session ?? o) as Record<string, unknown>;
-  } catch { /* unparsable: path only */ }
+  } catch { /* harmless: unparsable: path only */ }
   const steps = Array.isArray(session.nextSteps) ? session.nextSteps.map(asText) : [];
   const head = `Context was just compacted. Your handoff (${raw.length} chars) is over the ${budget}-char injection budget, so only currentState and the first nextSteps are below. Read ${file} for the rest (decisions, openBranches, blockedItems, remaining nextSteps) before acting on them; continue from nextSteps.\n\n<handoff project="${project}" path="${file}" partial="true">\ncurrentState: ${clip(asText(session.currentState), STATE_CAP)}\nnextSteps:`;
   const tail = (left: number) => (left ? `\n(${left} more nextSteps in the file)` : "") + "\n</handoff>";
@@ -93,7 +95,8 @@ export function compactCoreContext(
   try {
     const body = fs.readFileSync(skillFile, "utf-8").replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
     return body ? `${CORE_NOTE}\n\n<captain-ops>\n${body}\n</captain-ops>` : "";
-  } catch {
+  } catch (error) {
+    reportPart("captains", "the playbook of a captain cannot be read", error);
     return "";
   }
 }
@@ -109,7 +112,8 @@ export function appendAdditionalContext(out: string, extra: string, hookEventNam
     const prev = o?.hookSpecificOutput?.additionalContext;
     o.hookSpecificOutput = { ...o.hookSpecificOutput, additionalContext: prev ? `${prev}\n\n${extra}` : extra };
     return JSON.stringify(o);
-  } catch {
+  } catch (error) {
+    reportPart("hooks", "a part of what a hook says was lost", error);
     return out;
   }
 }

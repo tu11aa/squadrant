@@ -11,7 +11,8 @@ import { styleReport, formatStyleRow, kbDir, legacyIndexHint, findLegacyKbs, fin
 import { compatManifest, type ToolEntry } from "@squadrant/shared";
 import { checkToolCompat } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry, createCmuxNotifier, NotifierRegistry, createObsidianDriver, WorkspaceRegistry } from "@squadrant/workspaces";
-import { queryHealth, printServiceHealth } from "./health-view.js";
+import { printServiceHealth } from "@squadrant/patrol";
+import { queryHealth } from "../lib/query-health.js";
 import { ensureIndexCache } from "./knowledge-doctor.js";
 import { claudeMemDoctorLines, defaultProbe, fixClaudeMem, type ClaudeMemProbe } from "./claude-mem-doctor.js";
 import { migrateKb } from "../lib/migrate-kb.js";
@@ -31,6 +32,7 @@ export function commandExists(cmd: string): boolean {
     execSync(`which ${cmd}`, { stdio: "ignore" });
     return true;
   } catch {
+    // harmless: not installed is what the doctor shows
     return false;
   }
 }
@@ -48,6 +50,7 @@ function claudeVersionOk(): boolean {
       (major === minMajor && minor === minMinor && patch >= minPatch)
     );
   } catch {
+    // harmless: not known to be new enough is what the doctor shows
     return false;
   }
 }
@@ -60,6 +63,7 @@ function settingsHaveAgentTeams(): boolean {
     );
     return settings?.env?.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS === "1";
   } catch {
+    // harmless: not switched on is what the doctor shows
     return false;
   }
 }
@@ -75,6 +79,7 @@ function pluginInstalled(pluginKey: string): boolean {
     );
     return pluginKey in (plugins?.plugins || {});
   } catch {
+    // harmless: not installed is what the doctor shows
     return false;
   }
 }
@@ -89,6 +94,7 @@ function tryGetVersion(cmd: string): string {
   try {
     return execSync(`${cmd} --version`, { encoding: "utf-8" }).trim();
   } catch {
+    // harmless: no version is what the doctor shows
     return "";
   }
 }
@@ -144,6 +150,7 @@ function readPackageVersion(packageJsonPath: string): string | null {
     const pkg = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
     return typeof pkg.version === "string" ? pkg.version : null;
   } catch {
+    // harmless: no version is what the doctor shows
     return null;
   }
 }
@@ -152,6 +159,7 @@ function tryGetGlobalRoot(cmd: string, args: string[]): string | undefined {
   try {
     return execSync(`${cmd} ${args.join(" ")}`, { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
   } catch {
+    // harmless: this package manager is not installed
     return undefined;
   }
 }
@@ -259,7 +267,7 @@ export function knowledgeHomeDoctorLines(cfg: SquadrantConfig): { label: string;
     if (pc.group || pc.knowledgeHome) continue;
     const repo = resolveHome(pc.path);
     let entries: string[] = [];
-    try { entries = fs.readdirSync(repo); } catch { continue; }
+    try { entries = fs.readdirSync(repo); } catch { /* harmless: the repository is not there, and another check shows it */ continue; }
     if (!entries.some((f) => /^licen[cs]e/i.test(f)) || !fs.statSync(path.join(repo, "docs"), { throwIfNoEntry: false })?.isDirectory()) continue;
     lines.push({
       label: `project '${name}' has no knowledge home and would use the 'personal' KB`,
@@ -282,7 +290,7 @@ export function stateDoctorLines(o: {
   try {
     // files only: `migrate kb` archives the files and leaves the (empty) dirs behind
     legacyHasData = fs.readdirSync(o.legacy, { recursive: true, withFileTypes: true }).some((e) => !e.isDirectory());
-  } catch { /* absent */ }
+  } catch { /* harmless: there is no old folder */ }
   if (legacyHasData && path.resolve(o.legacy) !== path.resolve(o.root)) {
     lines.push({
       label: `legacy state dir still holds data: ${o.legacy}`, ok: false, warnOnly: true,
@@ -347,7 +355,7 @@ export const doctorCommand = new Command("doctor")
     try {
       const w = cachedMinSafeWarning({ config: loadConfig(), currentVersion: installedVersion() });
       if (w) console.log(chalk.yellow(`${w}\n`));
-    } catch { /* best-effort */ }
+    } catch { /* harmless: only a hint; the check of the config says what is wrong */ }
 
     const results: boolean[] = [];
 
@@ -453,6 +461,7 @@ export const doctorCommand = new Command("doctor")
         await stat(dir);
         status = chalk.green("✓ dir writable");
       } catch {
+        // harmless: the doctor shows it on this line
         status = chalk.yellow("! dir missing (will be created on emit)");
       }
       console.log(`  ${name.padEnd(10)} ${userDest.path} — ${status}`);
@@ -465,7 +474,7 @@ export const doctorCommand = new Command("doctor")
         else results.push(check(l.label, l.ok, l.hint));
       }
       for (const l of knowledgeHomeDoctorLines(cfgForKb)) console.log(`  ${chalk.yellow("! WARN")}  ${l.label}${chalk.dim(` → ${l.hint}`)}`);
-    } catch { /* no config yet — the config check below reports it */ }
+    } catch { /* harmless: no config yet — the config check below reports it */ }
 
     const dash = dashboardDoctorLine(readDashboardState(stateRoot()), defaultIsPidAlive);
     if (dash) console.log(`  ${dash.ok ? chalk.green("✔ OK  ") : chalk.yellow("! WARN")}  ${dash.label}${dash.hint ? chalk.dim(` → ${dash.hint}`) : ""}`);

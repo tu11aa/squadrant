@@ -1,4 +1,5 @@
-// src/control/watchdog.ts
+// What a crew that hangs is marked as, for the board. The daemon's sweep (daemon/reduce.ts)
+// repairs with it and tells nobody: finding and telling of a hang is Patrol's.
 import type { TaskRecord } from "@squadrant/shared";
 
 /**
@@ -6,9 +7,9 @@ import type { TaskRecord } from "@squadrant/shared";
  * as hung. Deliberately generous (much larger than the 5-min heartbeat budget)
  * so a legitimately long tool — a multi-minute test suite, a big build, a slow
  * git/network op — does NOT trip it: those are real, recoverable work, and the
- * matching PostToolUse auto-clears the warn the instant it returns. Only a tool
- * that produces no result for this long is suspicious enough to surface as
- * "possibly hung". Default 10 min; tune via evaluateStall's `toolStallMs`.
+ * matching PostToolUse auto-clears the mark the instant it returns. Only a tool
+ * that produces no result for this long is suspicious enough to be marked
+ * `stalled`. Default 10 min; tune via evaluateStall's `toolStallMs`.
  */
 export const TOOL_STALL_BUDGET_MS = 10 * 60 * 1000;
 
@@ -42,9 +43,7 @@ export const MONITOR_STALL_BUDGET_MS = 60 * 60 * 1000;
  *    'awaiting-input' if a turn-end was vetoed by it). Never 'stalled'.
  *  - interactive with neither in flight → null. A quiet thinking turn is alive,
  *    not stalled and NOT awaiting-input (the turn never ended — real CREW IDLE
- *    comes only from the Stop hook). The daemon sweep surfaces this as a
- *    distinct, non-alarming CREW QUIET notify instead (#354), keeping the crew
- *    `working`. This replaces the old wall-clock → 'awaiting-input' flip, which
+ *    comes only from the Stop hook). It stays `working` (#354). This replaces the old wall-clock → 'awaiting-input' flip, which
  *    mislabeled deep-thinking crews as "awaiting your input".
  *
  * This function never produces `failed` directly. #542 NARROW EXCEPTION: a
@@ -54,7 +53,7 @@ export const MONITOR_STALL_BUDGET_MS = 60 * 60 * 1000;
  * on it because pendingTool looked fresh at the time — that Stop is positive
  * proof the crew is idle, not hung (a dropped/never-forwarded PostToolUse is
  * far likelier than a tool still running this long). Recover straight to
- * 'awaiting-input' instead of sounding a false CREW STALLED.
+ * 'awaiting-input' instead of marking it stalled.
  */
 export function evaluateStall(
   rec: TaskRecord,
@@ -94,8 +93,7 @@ export function evaluateStall(
       }
       return { ...rec, pendingMonitor: undefined, lastEvent: "watchdog.monitor-expired" };
     }
-    // Neither a hung tool nor a Monitor watch — a quiet thinking turn is alive
-    // and handled by the sweep's CREW QUIET path.
+    // Neither a hung tool nor a Monitor watch — a quiet thinking turn is alive.
     return null;
   }
   // headless: key off the latest attempt's lastHeartbeatAt so a stale event from

@@ -1,8 +1,9 @@
 import { chmodSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { reportFault } from "@squadrant/shared";
 import { BadRequest, UnknownSession, type PluginRegistry } from "./registry.js";
-import { POLL_HOLD_MS, type PluginEvent, type PluginHello, type PluginResult } from "./types.js";
+import { POLL_HOLD_MS, type PluginEvent, type PluginHello, type PluginResult, type PluginToolSignal } from "./types.js";
 
 const MAX_BODY = 64 * 1024;
 const ROLES = ["crew", "captain", "side", "thread", "command"];
@@ -64,6 +65,16 @@ function parseResult(b: Record<string, unknown>): { id: string; result: PluginRe
   return { id: b.id, result };
 }
 
+function parseTool(b: Record<string, unknown>): PluginToolSignal {
+  if (b.phase === "broken") return { phase: "broken" };
+  if (b.phase !== "start" && b.phase !== "end") throw new HttpError(400, "bad phase");
+  if (typeof b.tool !== "string" || b.tool === "") throw new HttpError(400, "tool must be a non-empty string");
+  for (const k of ["agentId", "sessionId", "cwd", "file"]) if (b[k] !== undefined && typeof b[k] !== "string") throw new HttpError(400, k + " must be a string");
+  if (b.at !== undefined && typeof b.at !== "number") throw new HttpError(400, "at must be a number");
+  if (b.failed !== undefined && typeof b.failed !== "boolean") throw new HttpError(400, "failed must be a boolean");
+  return b as PluginToolSignal;
+}
+
 function send(res: ServerResponse, status: number, body?: unknown): void {
   try {
     if (body === undefined) {
@@ -72,7 +83,7 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     }
   } catch {
-    /* client gone */
+    /* harmless: the client is gone already */
   }
 }
 
@@ -129,6 +140,13 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
         send(res, 200, await registry.event(session, b as unknown as PluginEvent));
         return;
       }
+      case "POST /v1/tool": {
+        const b = await readJson(req);
+        const session = url.searchParams.get("session");
+        if (!session) throw new HttpError(400, "session query param required");
+        send(res, 200, await registry.tool(session, parseTool(b)));
+        return;
+      }
       default:
         throw new HttpError(404, "not found");
     }
@@ -140,6 +158,7 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
       else if (e instanceof UnknownSession) send(res, 404, { error: "unknown session" });
       else if (e instanceof BadRequest) send(res, 400, { error: e.message });
       else {
+        reportFault({ area: "plugin-control", what: "the control socket could not answer a session", error: e });
         log("plugin-control: unexpected " + (e instanceof Error ? e.message : String(e)));
         send(res, 500, { error: "internal error" });
       }
@@ -154,7 +173,7 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
       try {
         unlinkSync(o.socketPath);
       } catch {
-        /* no stale socket */
+        /* harmless: no stale socket */
       }
     } catch (e) {
       reject(e);
@@ -165,7 +184,7 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
       try {
         chmodSync(o.socketPath, 0o600);
       } catch {
-        /* ignore */
+        /* harmless: its folder lets only the owner in */
       }
       server.off("error", reject);
       server.on("error", (e) => log("plugin-control: server error " + e.message));

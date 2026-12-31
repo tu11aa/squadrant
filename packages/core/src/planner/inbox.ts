@@ -29,7 +29,7 @@ export function keepHookEntry(stateRoot: string, entry: PlannerHookEntry): void 
 
 export function readHookEntries(stateRoot: string): { file: string; entry: PlannerHookEntry }[] {
   let names: string[];
-  try { names = readdirSync(inbox(stateRoot)).filter((f) => f.endsWith(".json")).sort(); } catch { return []; }
+  try { names = readdirSync(inbox(stateRoot)).filter((f) => f.endsWith(".json")).sort(); } catch { /* harmless: no hook ever left an entry */ return []; }
   return names.flatMap((name) => {
     const file = join(inbox(stateRoot), name);
     try { return [{ file, entry: JSON.parse(readFileSync(file, "utf-8")) as PlannerHookEntry }]; }

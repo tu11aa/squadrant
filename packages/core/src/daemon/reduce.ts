@@ -44,10 +44,11 @@ export interface DaemonDeps {
    * Wired in squadrantd to codexDriver.answer(). Delivers the captain's gate
    * resolution payload back to the interactive session (spec §4.9).
    */
-  resolveInteractiveGate?: (taskId: string, payload: unknown) => Promise<void> | void;
+  resolveInteractiveGate?: (taskId: string, payload: unknown, requestId?: number) => Promise<void> | void;
   /**
    * Push notification hook (#109, refactored under mailbox-injector spec).
-   * Called on every state transition into {done, blocked, failed, stalled}.
+   * Called on every state transition into {done, blocked, review, failed, awaiting-input}.
+   * A crew that hangs is Patrol's to tell (@squadrant/patrol), never the sweep's.
    * Implementations append to the mailbox; errors are caught + swallowed here
    * so an unhealthy notifier never breaks the event-ingest path.
    */
@@ -59,15 +60,13 @@ export interface DaemonDeps {
   }) => Promise<void> | void;
   /**
    * #225 hard crew task-timeout: wall-clock ceiling in ms. When a non-terminal
-   * task's age (now - createdAt) exceeds this, the sweep fires a CREW TIMEOUT
-   * escalation via the notify hook. Defaults to DEFAULT_TASK_TIMEOUT_MS (8h).
+   * task's age (now - createdAt) exceeds this, the sweep cancels it and says
+   * CREW TIMEOUT via the notify hook. Defaults to DEFAULT_TASK_TIMEOUT_MS (8h).
    * #1112 (spec D11): only a headless task, or an interactive one whose surface
-   * is gone, is cancelled; a live interactive crew gets CREW OVERTIME instead.
+   * is gone, is cancelled; a live interactive crew is left alone.
    * Distinct from the per-task heartbeat budget (stall detection).
    */
   taskTimeoutMs?: number;
-  /** #1017: no-tool-result window after which a stalled crew gets its single hard escalation. Defaults to DEFAULT_STALL_ESCALATION_MS (30 min). */
-  stallEscalationMs?: number;
   /** #1017: how long a text-less turn-end from a provider that also has a text-carrying source (claude: Stop hook) waits for that text before deciding. Defaults to DEFAULT_IDLE_TEXT_GRACE_MS. */
   idleTextGraceMs?: number;
   /**
@@ -93,21 +92,14 @@ export interface DaemonDeps {
   /** Override for testing; production default is DEFAULT_FIRST_TURN_RESEND_COOLDOWN_MS. */
   firstTurnResendCooldownMs?: number;
   /**
-   * #857: once a crew has been 'blocked' continuously for longer than this, the
-   * sweep emits ONE reminder (CREW BLOCKED REMINDER) — explicitly the same
-   * question, not a new one — then stays quiet for the rest of the episode.
-   * Defaults to DEFAULT_BLOCKED_RENUDGE_MS (30min).
-   */
-  blockedRenudgeMs?: number;
-  /**
    * #1112: awake time between two instants (wall time minus machine suspensions).
    * Every timer-based budget in sweep() uses it. Defaults to wall time.
    */
   awakeElapsed?: (from: number, to: number) => number;
   /**
    * #1112: true during the post-wake grace window after a suspension. Timer-based
-   * actions (ceiling, stall, escalation, quiet, re-nudge, first-turn resend,
-   * takeover nudge) are skipped while it holds; evidence-based reaps are not.
+   * actions (ceiling, stall, first-turn resend, takeover nudge) are skipped
+   * while it holds; evidence-based reaps are not.
    */
   timersPaused?: (at: number) => boolean;
   /** #1112: observer hook, called after every applied event. Best-effort: errors are swallowed. */
@@ -126,16 +118,6 @@ export const DEFAULT_FIRST_TURN_UNDELIVERED_BUDGET_MS = 120_000;
 // Minimum gap between resend attempts for the same task — avoids hammering a
 // still-not-ready pane with pastes every sweep tick.
 export const DEFAULT_FIRST_TURN_RESEND_COOLDOWN_MS = 60_000;
-
-// #857: how long a crew may sit in 'blocked' before the sweep emits a single
-// reminder. Bounded per blocked episode (the episode ends when the crew leaves
-// 'blocked'), so an unanswered crew is nudged once — never spammed.
-export const DEFAULT_BLOCKED_RENUDGE_MS = 30 * 60 * 1000;
-
-// #1017: a crew still stalled (no tool result) this long gets ONE hard
-// escalation that always reaches the captain, even though the first stall is
-// informational. Configurable via DaemonDeps.stallEscalationMs.
-export const DEFAULT_STALL_ESCALATION_MS = 30 * 60 * 1000;
 
 // #1017: providers whose turn-end ALSO arrives with the final message text (claude:
 // Stop hook). Their text-less turn-ends (cmux-store / native-hook lifecycle sources)
@@ -161,7 +143,7 @@ export const TERMINAL_RECORD_KEEP_PER_PROJECT = 20;
 // firePush prev===next guard keeps it from re-firing while the task sits idle.
 // #599: 'review' joins the attention states — a CREW REVIEW push fires exactly
 // like CREW DONE/BLOCKED, just without terminalizing the task.
-const ATTENTION_STATES: ReadonlySet<TaskState> = new Set(["done", "blocked", "review", "failed", "stalled", "awaiting-input"]);
+const ATTENTION_STATES: ReadonlySet<TaskState> = new Set(["done", "blocked", "review", "failed", "awaiting-input"]);
 
 // #139: non-terminal, post-launch states an interactive crew can be sitting in
 // while its session has actually died. Any of these with a provably-gone surface
@@ -221,21 +203,6 @@ function formatMessage(rec: TaskRecord, event?: ControlEvent): string | null {
     }
     case "failed":
       return `CREW FAILED ${tag}: ${(rec.error ?? "(no error)").trim()}`;
-    case "stalled": {
-      // #354: a hung interactive tool call reads differently from a headless
-      // heartbeat stall — name the tool and how long it has been outstanding,
-      // and frame it as "possibly hung" (recoverable, auto-clears on the tool's
-      // PostToolUse), NOT a death notice.
-      if (event?.type === "task.stalled" && event.escalated) {
-        const mins = event.elapsedMs != null ? Math.max(1, Math.round(event.elapsedMs / 60000)) : null;
-        return `CREW STALLED ${tag}: ESCALATION — no tool result for ~${mins ?? "?"}min${event.tool ? ` (still running ${event.tool})` : ""}; likely hung. Reported once.`;
-      }
-      if (event?.type === "task.stalled" && event.tool) {
-        const mins = event.elapsedMs != null ? Math.max(1, Math.round(event.elapsedMs / 60000)) : null;
-        return `CREW STALLED ${tag}: still running ${event.tool}${mins != null ? ` ~${mins}min` : ""} — possibly hung (no result yet).`;
-      }
-      return `CREW STALLED ${tag}: no heartbeat in ${rec.heartbeatBudgetMs}ms`;
-    }
     case "awaiting-input":
       // #1064: `crew resume` reopened it idle — the captain asked for that, so no CREW IDLE.
       if (event?.type === "task.reopened") return null;
@@ -283,8 +250,6 @@ function formatDelegationReport(rec: TaskRecord, originProject: string, targetPr
         return `❔ Cross-project task → ${targetProject} (${task}): status unknown after a daemon restart (exit not observed) — re-verify in ${targetProject} before acting; do NOT re-dispatch.`;
       }
       return `⛔ Cross-project task → ${targetProject} (${task}): failed — ${(rec.error ?? "(no error)").trim()}`;
-    case "stalled":
-      return `⚠️ Cross-project task → ${targetProject} (${task}): stalled (no heartbeat in ${rec.heartbeatBudgetMs}ms)`;
     default:
       return null;
   }
@@ -349,11 +314,11 @@ function firePush(
     reportFault({ area: "messages", what: "a notice to the captain was not delivered", error, project, task: next.id, first: true });
   }
   // #246: cross-project delegation report-back. When a delegated task settles
-  // (done/blocked/failed/stalled/cancelled), fan the outcome back to the origin
+  // (done/blocked/failed/cancelled), fan the outcome back to the origin
   // project's mailbox so A's relay wakes A's captain (dispatch-and-yield, never
   // poll). 'awaiting-input' is excluded — the origin doesn't need a noise push
   // every time the target crew ends a turn.
-  const reportState = next.state === "done" || next.state === "blocked" || next.state === "failed" || next.state === "stalled" || next.state === "cancelled";
+  const reportState = next.state === "done" || next.state === "blocked" || next.state === "failed" || next.state === "cancelled";
   if (next.originProject && next.originProject !== project && reportState) {
     const originMsg = formatDelegationReport(next, next.originProject, project);
     if (originMsg && deps.notify) {
@@ -384,7 +349,7 @@ const KNOWN_EVENT_TYPES: ReadonlySet<string> = new Set([
   "task.session", "task.turn.started", "task.turn.completed", "task.turn.failed",
   "task.delta", "task.input.requested", "task.approval.requested",
   "task.reattached", "task.reopened",
-  "task.stalled", "task.idle", "task.quiet", "task.warn", "task.timeout", "task.overtime", "task.reconcile-failed",
+  "task.idle", "task.quiet", "task.warn", "task.timeout", "task.reconcile-failed",
   "task.cancelled", "task.session.ended",
   "task.first-turn.confirmed",  // #466: delivery confirmation
   "crew.takeover.started", "crew.takeover.ended", // #649: operator takeover
@@ -397,15 +362,6 @@ export function createDaemon(deps: DaemonDeps) {
   // active back-and-forth. Bounded by the live task set; never read after a
   // task terminates (terminal states don't transition to awaiting-input).
   const lastCaptainTurnAt = new Map<string, number>();
-  // #354: per-task debounce for CREW QUIET. Keyed to the liveness timestamp of
-  // the quiet episode so exactly one QUIET fires per episode; when the crew shows
-  // activity again, liveness advances and a later quiet episode re-notifies.
-  const quietNotifiedAt = new Map<string, number>();
-  // #1017: one CREW STALLED per stall episode (per task, keyed by the hung tool),
-  // plus one hard escalation. An episode ends when the crew leaves working/stalled
-  // (turn boundary, blocked, terminal) — see applyEvent.
-  const stallEpisode = new Map<string, string>();
-  const stallEscalated = new Set<string>();
   // #1017: crews the captain has spoken to since their last turn-end — the next
   // turn-end is the reply and is always delivered (language-neutral, no text sniffing).
   const replyPending = new Set<string>();
@@ -453,7 +409,6 @@ export function createDaemon(deps: DaemonDeps) {
     const next = reduce(cur, event, at ?? now()); // `at`: a report that waited on disk for the daemon
     if (next !== cur) {
       store.put(next); // skip redundant write on terminal no-ops
-      if (next.state !== "working" && next.state !== "stalled") { stallEpisode.delete(next.id); stallEscalated.delete(next.id); }
       if (textLessRace && next.state === "awaiting-input") {
         // Defer the push: the Stop hook's text-carrying event (reply / question / plain)
         // decides if it arrives in time; otherwise fall back below.
@@ -502,8 +457,8 @@ export function createDaemon(deps: DaemonDeps) {
       const synthEvent: ControlEvent = { type: "task.warn", id: fresh.id, message };
       try {
         const p = deps.notify({ project: fresh.project, message, record: store.get(fresh.project, fresh.id) ?? fresh, event: synthEvent });
-        if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-      } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
+        if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+      } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
     };
 
     if (!deps.resendFirstTurn) {
@@ -522,7 +477,7 @@ export function createDaemon(deps: DaemonDeps) {
       // The reducer's task.first-turn.confirmed path is itself idempotent
       // (first occurrence only — #470), so calling it here is safe even if the
       // resend's own hook confirmation raced ahead of us.
-      try { await applyEvent(fresh.project, { type: "task.first-turn.confirmed", id: fresh.id }); } catch { /* best-effort */ }
+      try { await applyEvent(fresh.project, { type: "task.first-turn.confirmed", id: fresh.id }); } catch (error) { reportFault({ area: "crews", what: "a crew's first message arrived, and its record does not say so", error, project: fresh.project, task: fresh.id }); }
       fireNotify(`🔁 CREW FIRST-TURN AUTO-RESENT ${tag}: first turn had not landed after ${Math.round(undeliveredMs / 1000)}s — re-sent automatically.`);
     } else {
       reportFault({ area: "messages", what: "a crew's first message did not arrive, and sending it again failed", ...(error ? { error } : {}), project: fresh.project, task: fresh.id, first: true });
@@ -538,7 +493,7 @@ export function createDaemon(deps: DaemonDeps) {
           // and a pointer. Launchers and the cross-project notice get `full`, which
           // still carries the whole brief. Only a recorded brief is shrunk: if the
           // mailbox write failed, the record keeps the text rather than lose it.
-          const briefSeq = deps.recordDispatch ? await deps.recordDispatch(req.record).catch(() => undefined) : undefined;
+          const briefSeq = deps.recordDispatch ? await deps.recordDispatch(req.record).catch(() => /* harmless: the brief is on the crew's record as well */ undefined) : undefined;
           const full: TaskRecord = briefSeq !== undefined ? { ...req.record, briefSeq } : req.record;
           const record: TaskRecord = briefSeq !== undefined ? { ...full, task: taskTitle(full.task) } : full;
           store.put(record);
@@ -551,8 +506,8 @@ export function createDaemon(deps: DaemonDeps) {
             if (deps.notify) {
               try {
                 const r = deps.notify({ project: record.project, message: msg, record: full, event: { type: "task.started", id: record.id } });
-                if (r && typeof (r as Promise<void>).catch === "function") (r as Promise<void>).catch(() => {});
-              } catch { /* swallowed — flaky notifier must not break dispatch */ }
+                if (r && typeof (r as Promise<void>).catch === "function") (r as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+              } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
             }
           }
           // A launch that throws settles the task failed. Pushed like any other
@@ -617,7 +572,7 @@ export function createDaemon(deps: DaemonDeps) {
           })();
           if (flightKey) {
             eventsInFlight.set(flightKey, run);
-            void run.then(() => eventsInFlight.delete(flightKey), () => eventsInFlight.delete(flightKey));
+            void run.then(() => eventsInFlight.delete(flightKey), () => /* harmless: only a cleanup; the failure goes to whoever sent the event */ eventsInFlight.delete(flightKey));
           }
           return run;
         }
@@ -649,8 +604,9 @@ export function createDaemon(deps: DaemonDeps) {
               : g,
           );
           deps.store.put({ ...owning, gates: updatedGates });
-          // Driver answers via the saved requestId (it tracks it per-task internally).
-          if (deps.resolveInteractiveGate) await deps.resolveInteractiveGate(owning.id, req.payload);
+          // The gate names its request: codex is answered only while that one is still open (t127).
+          const requestId = owning.gates.find((g) => g.gateId === req.gateId)?.requestId;
+          if (deps.resolveInteractiveGate) await deps.resolveInteractiveGate(owning.id, req.payload, requestId);
           return { ...owning, gates: updatedGates };
         }
         case "purge": {
@@ -688,9 +644,7 @@ export function createDaemon(deps: DaemonDeps) {
       // the end so the loop below never blocks on a slow pane round-trip.
       const recoveryPromises: Promise<void>[] = [];
 
-      // `let`: a branch that persists a marker (overtime, re-nudge) rebinds r so a
-      // later store.put in this iteration cannot write the stale copy back.
-      for (let r of store.listAll()) {
+      for (const r of store.listAll()) {
         // #378: GC terminal records whose last heartbeat is older than the TTL.
         if (TERMINAL_STATES.has(r.state) && t - r.lastHeartbeat > TERMINAL_RECORD_TTL_MS) {
           store.delete(r.project, r.id);
@@ -711,8 +665,8 @@ export function createDaemon(deps: DaemonDeps) {
               if (deps.notify) {
                 try {
                   const p = deps.notify({ project: r.project, message, record: r, event: { type: "task.progress", id: r.id } as any });
-                  if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-                } catch {}
+                  if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+                } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
               }
             }
           }
@@ -740,28 +694,13 @@ export function createDaemon(deps: DaemonDeps) {
           const ceiling = deps.taskTimeoutMs ?? DEFAULT_TASK_TIMEOUT_MS;
           const refTime = r.workingStretchStartedAt ?? r.createdAt;
           if (!paused && elapsed(refTime, t) > ceiling) {
-            const tag = crewTag(r);
-            const hrs = Math.round(ceiling / 3_600_000);
             // #1112 (spec D11): check liveness first. A live interactive crew is
             // never cancelled by the clock — cancelling it refused its own done
-            // signal later. "unknown" (cmux down) counts as live.
+            // signal later. "unknown" (cmux down) counts as live. Whether a live one
+            // hangs is Patrol's to find and to tell.
             const liveness = r.mode === "interactive" ? await surfaceAlive(r) : null;
-            if (liveness === "alive" || liveness === "unknown") {
-              // CREW OVERTIME: notify-only, once per working stretch (persisted).
-              if (r.overtimeNotifiedFor !== refTime) {
-                r = { ...r, overtimeNotifiedFor: refTime };
-                store.put(r);
-                const msg = `CREW OVERTIME ${tag}: working past the ${hrs}h ceiling (id: ${r.id}, state: ${r.state}) — still running, not cancelled. Check on it; close it yourself if it is stuck.`;
-                const synthEvent: ControlEvent = { type: "task.overtime", id: r.id, taskTimeoutMs: ceiling };
-                if (deps.notify) {
-                  try {
-                    const p = deps.notify({ project: r.project, message: msg, record: r, event: synthEvent });
-                    if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-                  } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
-                }
-              }
-            } else {
-              const msg = `CREW TIMEOUT ${tag}: wall-clock exceeded ${hrs}h (id: ${r.id}, state: ${r.state})`;
+            if (liveness !== "alive" && liveness !== "unknown") {
+              const msg = `CREW TIMEOUT ${crewTag(r)}: wall-clock exceeded ${Math.round(ceiling / 3_600_000)}h (id: ${r.id}, state: ${r.state})`;
               const synthEvent: ControlEvent = { type: "task.timeout", id: r.id, taskTimeoutMs: ceiling };
               // Terminalize first — persisted to store so any future daemon instance
               // sees a terminal record and skips it (flood-proof across restarts).
@@ -773,10 +712,10 @@ export function createDaemon(deps: DaemonDeps) {
                 try {
                   const p = deps.notify({ project: r.project, message: msg, record: cancelled, event: synthEvent });
                   if (p && typeof (p as Promise<void>).catch === "function") {
-                    (p as Promise<void>).catch(() => {});
+                    (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
                   }
                 } catch {
-                  // swallowed — a flaky notifier must never trip the sweep
+                  // harmless: the delivery itself tells of a notice it cannot write
                 }
               }
               continue; // #378: skip remaining sweep body — stale `r` must not clobber just-written terminal state
@@ -790,37 +729,12 @@ export function createDaemon(deps: DaemonDeps) {
         // is untouched, so a legitimately-idle LIVE crew is never reaped (its
         // surface answers "alive" and falls through to evaluateStall → CREW IDLE).
         // "unknown" (cmux down) never reaps. cancelled is silent (not in
-        // ATTENTION_STATES) — no false CREW STALLED re-emitted.
+        // ATTENTION_STATES).
         if (r.mode === "interactive" && REAPABLE_SURFACE_STATES.has(r.state)) {
           const liveness = await surfaceAlive(r);
           if (liveness === "gone") {
             store.put({ ...r, ...CLEAR_TOOL_MARKERS, state: "cancelled", lastEvent: "sweep.surface-gone" });
             continue;
-          }
-        }
-        // #857: a crew that STAYS blocked past the threshold gets ONE reminder —
-        // explicitly the same question (not a new one) — then stays quiet for the
-        // rest of the episode. Placed after the surface-gone reap so a dead
-        // surface is terminalized silently instead of nudged. Skipped while the
-        // operator holds the crew (#649 owns every push for a held crew).
-        if (r.state === "blocked" && !r.operatorHold && !paused) {
-          const threshold = deps.blockedRenudgeMs ?? DEFAULT_BLOCKED_RENUDGE_MS;
-          const blockedFor = elapsed(r.lastHeartbeat, t);
-          const episodeKey = r.question ?? "";
-          // #997: the marker lives on the record, so a daemon restart does not remind again.
-          if (blockedFor > threshold && r.blockedRenudgedFor !== episodeKey) {
-            r = { ...r, blockedRenudgedFor: episodeKey };
-            store.put(r);
-            if (deps.notify) {
-              const tag = crewTag(r);
-              const mins = Math.max(1, Math.round(blockedFor / 60000));
-              const message = `CREW BLOCKED REMINDER ${tag}: still blocked ~${mins}min (reminder — same question, not a new one): ${(r.question ?? "(no question)").trim()}`;
-              const synthEvent: ControlEvent = { type: "task.blocked", id: r.id, reason: "renudge", question: r.question ?? "" };
-              try {
-                const p = deps.notify({ project: r.project, message, record: r, event: synthEvent });
-                if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-              } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
-            }
           }
         }
         // #466-single: An interactive crew spawned but never started stays in
@@ -835,15 +749,13 @@ export function createDaemon(deps: DaemonDeps) {
             continue;
           }
         }
-        // #354: evaluateStall now only stalls a HEADLESS heartbeat timeout or a
-        // hung INTERACTIVE tool call (PreToolUse with no PostToolUse past the
-        // tool-stall budget). A quiet interactive thinking turn no longer stalls
-        // here — it is surfaced as CREW QUIET below, keeping the crew `working`.
+        // #354: evaluateStall only stalls a HEADLESS heartbeat timeout or a hung
+        // INTERACTIVE tool call (PreToolUse with no PostToolUse past the tool-stall
+        // budget). The mark is for the board; nobody is told here, because a crew
+        // that hangs is Patrol's to find and to tell.
         const idle = paused ? null : evaluateStall(r, t, undefined, undefined, elapsed);
         if (idle) {
           store.put(idle);
-          // #961: an expired Monitor marker was dropped — nothing to announce.
-          if (idle.state === "working") continue;
           if (idle.state === "awaiting-input") {
             // #542: evaluateStall recovered a stale pendingTool using positive
             // idle evidence (a Stop the #492 veto had deferred acting on)
@@ -851,49 +763,13 @@ export function createDaemon(deps: DaemonDeps) {
             // turn.completed would have.
             const recoveredEvent: ControlEvent = { type: "task.turn.completed", id: r.id, turnId: "watchdog-recover" };
             firePush(deps, r.project, r.state, idle, recoveredEvent, lastCaptainTurnAt.get(r.id));
-            continue;
-          }
-          // The synth event only carries the notify payload; the reducer treats
-          // it as a no-op (state already updated above). A hung-tool or expired-
-          // Monitor stall carries the tool name + elapsed so the notifier renders
-          // the accurate message (#594a: idle.pendingTool is already cleared by
-          // the time a Monitor-only stall fires, so the two branches don't overlap).
-          const synthEvent: ControlEvent = idle.pendingTool
-            ? { type: "task.stalled", id: r.id, heartbeatBudgetMs: r.heartbeatBudgetMs, tool: idle.pendingTool.name, elapsedMs: elapsed(idle.pendingTool.since, t) }
-            : idle.pendingMonitor
-            ? { type: "task.stalled", id: r.id, heartbeatBudgetMs: r.heartbeatBudgetMs, tool: "Monitor", elapsedMs: elapsed(idle.pendingMonitor.since, t) }
-            : { type: "task.stalled", id: r.id, heartbeatBudgetMs: r.heartbeatBudgetMs };
-          const episodeKey = synthEvent.type === "task.stalled" ? synthEvent.tool ?? "heartbeat" : "heartbeat";
-          if (stallEpisode.get(r.id) !== episodeKey) {
-            stallEpisode.set(r.id, episodeKey);
-            firePush(deps, r.project, r.state, idle, synthEvent, lastCaptainTurnAt.get(r.id));
           }
           continue;
         }
-        // #1017 hard escalation: a crew still stalled with no tool result past the
-        // hard budget surfaces exactly once (per episode) so a truly hung crew is
-        // never invisible even though the first stall is informational.
-        if (r.state === "stalled" && deps.notify && !stallEscalated.has(r.id) && !paused && elapsed(r.lastHeartbeat, t) > r.heartbeatBudgetMs) {
-          const since = r.pendingTool?.since ?? r.pendingMonitor?.since ?? r.lastHeartbeat;
-          const stalledMs = elapsed(since, t);
-          if (stalledMs >= (deps.stallEscalationMs ?? DEFAULT_STALL_ESCALATION_MS)) {
-            stallEscalated.add(r.id);
-            const tool = r.pendingTool?.name ?? (r.pendingMonitor ? "Monitor" : undefined);
-            const synthEvent: ControlEvent = { type: "task.stalled", id: r.id, heartbeatBudgetMs: r.heartbeatBudgetMs, tool, elapsedMs: stalledMs, escalated: true };
-            const message = formatMessage(r, synthEvent);
-            if (message) {
-              try {
-                const p = deps.notify({ project: r.project, message, record: r, event: synthEvent });
-                if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-              } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
-            }
-          }
-        }
         // #466 self-heal: an interactive `working` crew that has NEVER had
         // firstTurnConfirmedAt set may be sitting at an empty prompt (the crew
-        // pane never actually ingested the first turn). Checked BEFORE the
-        // heartbeat-driven CREW QUIET branch below and gated on createdAt, NOT
-        // on heartbeat liveness — the frozen-frame root cause showed heartbeats
+        // pane never actually ingested the first turn). Gated on createdAt,
+        // NOT on heartbeat liveness — the frozen-frame root cause showed heartbeats
         // can keep flowing on a crew whose first turn never landed, which would
         // otherwise mask the drop indefinitely.
         if (r.mode === "interactive" && r.state === "working" && !r.pendingTool && !r.firstTurnConfirmedAt && !paused) {
@@ -903,34 +779,6 @@ export function createDaemon(deps: DaemonDeps) {
             continue;
           }
         }
-        // #354 CREW QUIET: a `working` interactive crew quiet past its heartbeat
-        // budget with NO tool in flight is alive but deep-thinking (no hook fires
-        // during pure model thinking). Surface a distinct, non-alarming nudge —
-        // NOT 'awaiting-input' (the turn never ended; real CREW IDLE comes only
-        // from the Stop hook). State stays `working`; notify once per episode.
-        // Only reachable once firstTurnConfirmedAt is set — the undelivered
-        // check above owns the !firstTurnConfirmedAt case.
-        if (r.mode === "interactive" && r.state === "working" && !r.pendingTool && r.firstTurnConfirmedAt) {
-          const liveness = r.attempts.at(-1)?.lastHeartbeatAt ?? r.lastHeartbeat;
-          const quiet = elapsed(liveness, t);
-          if (quiet > r.heartbeatBudgetMs) {
-            if (deps.notify && !paused && quietNotifiedAt.get(r.id) !== liveness) {
-              quietNotifiedAt.set(r.id, liveness);
-              const tag = crewTag(r);
-              const synthEvent: ControlEvent = { type: "task.quiet", id: r.id, quietMs: quiet };
-              const mins = Math.max(1, Math.round(quiet / 60000));
-              const message = `CREW QUIET ${tag}: working ~${mins}min with no tool activity — likely deep thinking (no reply expected yet).`;
-              try {
-                const p = deps.notify({ project: r.project, message, record: r, event: synthEvent });
-                if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-              } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
-            }
-            continue;
-          }
-        }
-        // Activity resumed (or never went quiet) → drop any QUIET debounce marker
-        // so the next genuine quiet episode notifies again, and avoid map growth.
-        if (quietNotifiedAt.has(r.id)) quietNotifiedAt.delete(r.id);
         const recovered = recoverStall(r, t);
         // recoverStall does NOT check heartbeat freshness — guard per its contract
         if (recovered && t - r.lastHeartbeat <= r.heartbeatBudgetMs) store.put(recovered);
@@ -962,9 +810,8 @@ export function createDaemon(deps: DaemonDeps) {
         } else {
           // #139: an interactive crew's cmux pane SURVIVES a daemon bounce, so a
           // live crew must stay 'working' for the reattach loop to re-subscribe
-          // it. The old unconditional → 'stalled' both false-stalled live crews
-          // AND fired CREW STALLED on every restart. Reap ONLY when the surface
-          // is provably gone; alive/unknown stay working (sweep re-checks later).
+          // it. Reap ONLY when the surface is provably gone; alive/unknown stay
+          // working (sweep re-checks later).
           const liveness = await surfaceAlive(r);
           if (liveness === "gone") {
             store.put({ ...r, ...CLEAR_TOOL_MARKERS, state: "cancelled", lastEvent: "reconcile.surface-gone" });

@@ -1,7 +1,7 @@
 // #890: a recovered captain must get the current truth, not a chronological
 // replay of every stale event that queued while delivery was blocked.
 import { describe, it, expect } from "vitest";
-import { coalesceBacklog } from "../backlog-coalesce.js";
+import { coalesceBacklog, staleAge, STALE_ALERT_THRESHOLD_MS } from "../backlog-coalesce.js";
 import { STUCK_ALERT_TEXT } from "../delivery-loop.js";
 import type { MailboxEntry } from "../../mailbox.js";
 import type { TaskState } from "@squadrant/shared";
@@ -111,5 +111,26 @@ describe("coalesceBacklog (#890)", () => {
     const e = task(1, "task.review", "t1", 2 * 60 * MIN);
     coalesceBacklog([e], { now: NOW, taskState: states({ t1: "done" }) });
     expect(e.message).toBe("task.review #1");
+  });
+});
+
+describe("staleAge (#744b)", () => {
+  it("returns null when delivered within the threshold of generation", () => {
+    const generatedAtMs = 1_000_000;
+    expect(staleAge(generatedAtMs, generatedAtMs + STALE_ALERT_THRESHOLD_MS)).toBeNull();
+    expect(staleAge(generatedAtMs, generatedAtMs + 5 * 60_000)).toBeNull();
+  });
+
+  it("returns a two-unit age once delivery is more than 1h after generation", () => {
+    const generatedAtMs = 1_000_000;
+    const prefix = staleAge(generatedAtMs, generatedAtMs + STALE_ALERT_THRESHOLD_MS + 60_000);
+    expect(prefix).toBe("1h 1m");
+  });
+
+  it("formats a multi-day age in days+hours", () => {
+    const generatedAtMs = 0;
+    const twoDaysSevenHoursMs = (2 * 24 + 7) * 60 * 60 * 1000;
+    const prefix = staleAge(generatedAtMs, twoDaysSevenHoursMs);
+    expect(prefix).toBe("2d 7h");
   });
 });

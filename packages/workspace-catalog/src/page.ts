@@ -3,11 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DRAWER_RESIZE_CSS, PANEL_CSS, workspaceRoot } from "@squadrant/shared";
-import { alsoOf, featuresOf, fromOf, innerDocuments, projectGroups, type Ctx } from "./catalog.js";
-import { behindDefaults, groupOf, keptText, kindsFile, type GroupDef, type Kinds, type Retention } from "./kinds.js";
+import { alsoOf, featuresOf, foldedFiles, fromOf, innerDocuments, projectGroups, type Ctx } from "./catalog.js";
+import { ruleHits } from "./kinds-change.js";
+import { kindsMark, namedBySquadrant } from "./kinds-edit.js";
+import { behindDefaults, DEFAULT_KINDS_YAML, folderOf, groupOf, keptText, kindsFile, parseKinds, unitOf, type GroupDef, type Kinds, type Retention } from "./kinds.js";
 import { folderRule, MAX_FILE_BYTES } from "./actions.js";
 import { ACTIONS_SCRIPT } from "./page-actions.js";
 import { PAGE_STYLE, pageScript } from "./page-client.js";
+import { SETTINGS_ACTIONS, SETTINGS_STYLE } from "./page-settings.js";
 import { countsFrom, deletesAt, expiresAt, isDeletable, status } from "./retention.js";
 import { SCAN_STATE_KEY } from "./scan.js";
 import { catalogDir } from "./store.js";
@@ -21,16 +24,6 @@ function deleteReason(i: Item, kinds: Kinds, now: Date): string {
   const rule = r.delete_days ?? (closed ? r.closed_days! : r.fallback_days);
   const n = rule + Math.floor((now.getTime() - deletesAt(i, kinds)!.getTime()) / DAY);
   return closed ? `closed ${n} days ago (rule: ${rule})` : `unchanged for ${n} days (rule: ${rule})`;
-}
-
-const text = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-
-function behindNote(kinds: Kinds): string {
-  const all = behindDefaults(kinds);
-  if (!all.length) return "";
-  const n = all.reduce((a, d) => a + d.entries.length, 0);
-  const lines = all.flatMap((d) => d.entries.map((e) => `<li>${d.label}: <b>${text(e.name)}</b> (${text(e.detail)})</li>`));
-  return `<details class="note"><summary>kinds.yaml is behind the default kinds: ${n} difference${n === 1 ? "" : "s"}</summary><ul>${lines.join("")}</ul>Nothing has changed. To take any of them over, ask a session to use the workspace-tidy skill.</details>\n`;
 }
 
 /** Safe inside a <script> element: with every "<" escaped, no "</script>" can appear. */
@@ -61,6 +54,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
   const events: Record<string, Omit<CatalogEvent, "seq" | "item">[]> = {};
   for (const { item, type, at, by, detail } of ctx?.store.events() ?? []) (events[item] ??= []).push({ type, at, by, detail });
 
+  const folded = ctx ? foldedFiles(ctx) : new Map() as ReturnType<typeof foldedFiles>;
   const href = (i: Item) => (i.mode === "url" ? i.location : i.status === "deleted" || i.missing ? null
     : links === "file" ? pathToFileURL(i.location).href : `item/${i.id}`);
   const tidy = ctx && status(ctx).tidy;
@@ -69,11 +63,19 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
   const data = {
     actions, projects: [...new Set(ctx?.roots.filter((r) => !r.listed).map((r) => r.project) ?? [])].sort(), features: kinds.features, projectGroups: projectGroups(), maxFile: MAX_FILE_BYTES,
     catalog: ctx !== null, root: workspaceRoot(), kindsFile: kindsFile(), groups, events, lastScan: lastScan ? JSON.parse(lastScan) : null,
-    kinds: Object.fromEntries(Object.entries(kinds.kinds).map(([k, d]) => [k, { describe: d.describe, kept: keptText(d.retention), retention: d.retention, group: groupOf(kinds, k).id }])),
+    kinds: Object.fromEntries(Object.entries(kinds.kinds).map(([k, d]) => [k, { describe: d.describe, kept: keptText(d.retention), retention: d.retention, group: groupOf(kinds, k).id, folder: folderOf(kinds, k), unit: unitOf(kinds, k), stated: { folder: d.folder, unit: d.unit } }])),
+    // mark: the kinds.yaml this page shows. named: kinds squadrant itself files under. defaults: how long each default kind is kept.
+    settings: {
+      mark: kindsMark(), named: ctx ? [...namedBySquadrant(ctx)] : [], behind: behindDefaults(kinds), roots: kinds.roots, rules: ctx ? ruleHits(ctx).rules : [],
+      defaults: Object.fromEntries(Object.entries(parseKinds(DEFAULT_KINDS_YAML, "default kinds").kinds).map(([k, d]) => [k, d.retention])),
+    },
     items: items.map(({ hash: _hash, ...i }, n) => {
       const inner = innerDocuments(ctx!, items[n]);
       return {
-        ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(ctx!.roots, items[n]), inner: inner.files, innerTotal: inner.total, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
+        ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(ctx!.roots, items[n]), inner: inner.files, innerTotal: inner.total,
+        // What the search box also reads for a folder: the entries its files had before it was one document.
+        folded: (folded.get(i.id) ?? []).map((f) => ({ file: f.file, text: [f.item.title, f.item.location, f.item.kind, f.item.meta.pr?.replace(/^#?/, "#") ?? "", ...featuresOf(kinds, f.item), ...Object.values(f.item.meta)].join("\n") })),
+        g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
         del: ctx && isDeletable(ctx, items[n]) ? deleteReason(items[n], kinds, now) : null,
         ends: expiresAt(items[n], kinds)?.toISOString() ?? null,
         deletes: deletesAt(items[n], kinds)?.toISOString() ?? null,
@@ -85,16 +87,16 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
   };
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Documents</title>
-<style>${PANEL_CSS}${PAGE_STYLE}${DRAWER_RESIZE_CSS}</style></head><body>
+<style>${PANEL_CSS}${PAGE_STYLE}${SETTINGS_STYLE}${DRAWER_RESIZE_CSS}</style></head><body>
 <div class="wrap">
-<div class="head"><div><h1>Documents</h1><p class="sub" id="totals"></p></div>
-<div class="recon"><span class="ok" id="okic"></span><span id="recon"></span><button class="btn" id="refresh"${links === "file" ? " hidden" : ""}>Refresh</button></div>${actions && ctx ? '<span class="adds"><button class="btn" id="al">+ Add link</button><button class="btn" id="ak">+ New kind</button></span>' : ""}</div>
+<div class="head"><div><h1>Documents</h1><p class="sub" id="totals"></p></div><div class="seg3" id="views" role="group" aria-label="View"></div>
+<div class="recon"><span class="ok" id="okic"></span><span id="recon"></span><button class="btn" id="refresh"${links === "file" ? " hidden" : ""}>Refresh</button></div>${actions && ctx ? '<button class="btn" id="al">+ Add link</button>' : ""}</div>
 <div class="needs" id="needs"></div>
-${tidy ? `<p class="note">${tidy}</p>\n` : ""}${behindNote(kinds)}<div id="main"></div>
+${tidy ? `<p class="note">${tidy}</p>\n` : ""}<div id="main"></div>
 </div>
 <div class="drawer" id="drawer" role="dialog" aria-label="Document details"></div><div class="toast" id="toast" role="status"></div><div class="tip" id="tip"></div>
 <script type="application/json" id="data">${embed(data)}</script>
-<script>${pageScript(actions ? ACTIONS_SCRIPT : "")}</script>
+<script>${pageScript(actions ? ACTIONS_SCRIPT + SETTINGS_ACTIONS : "")}</script>
 </body></html>
 `;
 }

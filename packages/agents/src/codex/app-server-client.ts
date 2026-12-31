@@ -23,7 +23,7 @@ export function _parseChunk(acc: { buf: string }, chunk: string): unknown[] {
     const line = acc.buf.slice(0, idx);
     acc.buf = acc.buf.slice(idx + 1);
     if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch { /* skip non-JSON defensively */ }
+    try { out.push(JSON.parse(line)); } catch { /* harmless: a line that is no message of the protocol */ }
   }
   return out;
 }
@@ -75,7 +75,7 @@ export class AppServerClient extends EventEmitter {
     return { threadId: id };
   }
 
-  resumeThread(params: { threadId: string; cwd?: string }): Promise<unknown> {
+  resumeThread(params: { threadId: string; cwd?: string; sandbox?: string; approvalPolicy?: string }): Promise<unknown> {
     return this._sendRequest("thread/resume", params);
   }
 
@@ -89,12 +89,14 @@ export class AppServerClient extends EventEmitter {
     return this._sendRequest("thread/read", params);
   }
 
-  async sendTurn(threadId: string, text: string): Promise<{ turnId: string }> {
+  /** Resolves when the turn is over; `onStarted` runs when codex accepted it. */
+  async sendTurn(threadId: string, text: string, onStarted?: () => void): Promise<{ turnId: string }> {
     const ack = await this._sendRequest("turn/start", {
       threadId, input: [{ type: "text", text }],
     }) as { turn?: { id?: string } };
     const turnId = ack?.turn?.id;
     if (typeof turnId !== "string") throw new Error(`turn/start: unexpected ack shape (no turn.id): ${JSON.stringify(ack).slice(0, 200)}`);
+    onStarted?.();
     return new Promise((resolve, reject) => {
       const onNote = (n: { method: string; params?: any }) => {
         if (n.params?.turn?.id !== turnId) return;

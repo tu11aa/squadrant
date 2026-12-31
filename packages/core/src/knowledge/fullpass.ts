@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
-import { projectRulesHome, resolveKbConfig, subscribedKbs, type Rule, type SquadrantConfig } from "@squadrant/shared";
+import { reportDamaged, projectRulesHome, resolveKbConfig, subscribedKbs, type Rule, type SquadrantConfig } from "@squadrant/shared";
 import { defaultAuditDir, outcomeSource, RATED_SOURCES } from "./audit.js";
 import { loadKbRules } from "./layers.js";
 import { addEscalation, type Escalation } from "./review.js";
@@ -46,7 +46,7 @@ export function readAuditRecords(kb: string | undefined, since: Date, dir = defa
   for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl") && n.slice(0, 7) >= sinceMonth).sort()) {
     for (const line of fs.readFileSync(path.join(dir, f), "utf8").split("\n")) {
       if (!line.trim()) continue;
-      try { const e = JSON.parse(line) as AuditRecord; if ((kb === undefined || e.kb === kb) && Date.parse(e.ts) >= since.getTime()) out.push(e); } catch { /* skip */ }
+      try { const e = JSON.parse(line) as AuditRecord; if ((kb === undefined || e.kb === kb) && Date.parse(e.ts) >= since.getTime()) out.push(e); } catch (e) { reportDamaged("knowledge", path.join(dir, f), e, { torn: true }); }
     }
   }
   return out;

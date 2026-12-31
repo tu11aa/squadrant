@@ -7,6 +7,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { KnowledgeSourceEntry } from "@squadrant/shared";
+import { reportDamaged } from "@squadrant/shared";
 
 const execFileAsync = promisify(execFile);
 
@@ -78,7 +79,7 @@ export const convertedFile = (kbRoot: string, ref: string) => path.join(kbRoot, 
 const stampFile = (kbRoot: string, ref: string) => path.join(kbRoot, CONVERTED_DIR, `${cacheKey(ref)}.sha`);
 
 export function readState(kbRoot: string, ref: string): SourceState | null {
-  try { return JSON.parse(fs.readFileSync(stampFile(kbRoot, ref), "utf8")) as SourceState; } catch { return null; }
+  try { return JSON.parse(fs.readFileSync(stampFile(kbRoot, ref), "utf8")) as SourceState; } catch (e) { reportDamaged("knowledge", stampFile(kbRoot, ref), e); return null; }
 }
 function writeState(kbRoot: string, st: SourceState): void {
   fs.mkdirSync(path.join(kbRoot, CONVERTED_DIR), { recursive: true });

@@ -115,7 +115,7 @@ function worktreeOf(t: PlannerTask, root: string, worktreeDir: string): string |
   const base = resolveWorktreeBase(root);
   for (const w of made) {
     let work = "";
-    try { work = git(root, "log", "--oneline", "-1", `${base}..${w.branch}`); } catch { /* no such branch */ }
+    try { work = git(root, "log", "--oneline", "-1", `${base}..${w.branch}`); } catch { /* harmless: there is no such branch */ }
     if (!work) continue;
     if (existsSync(w.cwd)) throw new Error(`the work of this task is on the branch ${w.branch}, but ${w.cwd} is in the way and is no worktree`);
     try { return restoreWorktree(root, w.cwd, w.branch); } catch (e) { throw new Error(`the work of this task is on the branch ${w.branch}, which could not be checked out: ${reason(e)}`); }
@@ -155,7 +155,7 @@ export function folderNote(rec: Pick<SideRecord, "cwd" | "left">): string {
   let files: string[] = [];
   // A project may not ignore the folder squadrant keeps its worktrees in; that is no work of anybody.
   const ours = `?? ${loadConfig().defaults.worktreeDir ?? ".worktrees"}/`;
-  try { files = git(rec.left.from, "status", "--porcelain").split("\n").filter((l) => l && l !== ours); } catch { /* not a repository any more */ }
+  try { files = git(rec.left.from, "status", "--porcelain").split("\n").filter((l) => l && l !== ours); } catch { /* harmless: not a repository any more */ }
   if (files.length) {
     lines.push(`These files are not committed there and were not moved. Name them to the operator, and bring over only what belongs to this task:`, ...files.slice(0, 20));
     if (files.length > 20) lines.push(`… and ${files.length - 20} more`);
@@ -178,7 +178,7 @@ export async function roleLaunchLine(project: string, id: string): Promise<strin
   if (rec.sessionId) leaveOpenCaptain(stateRoot(), project, rec.sessionId, "task");
   if (t.holder?.pane) {
     // Its tab was named by the operator's shell; from now on it is found by its task.
-    try { await cmuxLocal(["rename-tab", "--workspace", t.holder.pane.workspaceId, "--surface", t.holder.pane.surfaceId, "--title", sideRecordTitle(rec)]); } catch { /* the name is only for people */ }
+    try { await cmuxLocal(["rename-tab", "--workspace", t.holder.pane.workspaceId, "--surface", t.holder.pane.surfaceId, "--title", sideRecordTitle(rec)]); } catch { /* harmless: the name is only for people */ }
   }
   return `${LAUNCH_LINE_MARKER}${sideLaunchLine(rec, config, deps.agentCmdFactory(rec.cwd, { initPromptFile: initPath }, socket, { kind: "resume", id: rec.sessionId! }))}`;
 }

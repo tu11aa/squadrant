@@ -4,6 +4,7 @@
 // Concrete driver construction (CodexInteractiveDriver, DaemonCmux, etc.)
 // lives in the host (squadrantd.ts) — this file stays free of those imports.
 import { execFileSync } from "node:child_process";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { forgetRun, PATROL_LABEL } from "@squadrant/patrol";
 import { createPatrolWatch } from "./patrol-watch.js";
@@ -25,24 +26,25 @@ import { openPaneRecords, threadEventHandler } from "../plugin-control/pane-thre
 import { DEFAULT_MAX_THREADS } from "../threads.js";
 import { createGateResolver } from "./gates.js";
 import { createServer } from "./server.js";
+import { createTabInput, STOP_WAIT_MS } from "./tab-input.js";
 import { rotateIfNeeded, mailboxStats, readCursor, readUndelivered, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
 import { createContextAdvisor, boundaryOf } from "../context-suggest.js";
 import { readClaudeContext, contextTokens, meterTask } from "../context-meter.js";
 import { createWarmNudger } from "../crew-warm-nudge.js";
 import { applyKeptReports } from "../crew-signal.js";
 import { PERMISSION_ANSWERED_NOTE } from "../state-machine.js";
-import { writeExitMarker, consumeExitMarker, writeRunningMarker, readRunningMarker, removeRunningMarker } from "./exit-marker.js";
-import { formatDownAlertText } from "./down-alert.js";
-import { projectHealth, deriveCaptainState, type ComponentHealth } from "../liveness.js";
+import {
+  projectHealth, deriveCaptainState, type ComponentHealth, SUSPENSION_TICK_MS, createStatusRuntime, feedEvent,
+  writeExitMarker, writeRunningMarker, removeRunningMarker, readLastExit,
+} from "@squadrant/patrol";
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
-  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, workspaceTitle, daemonLogPath, isolatedConfigDir, patrolOn, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
+  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, workspaceTitle, daemonLogPath, isolatedConfigDir, patrolOn, legacyDaemonLogPath, resolveReadPath,
+  } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
-import { SUSPENSION_TICK_MS } from "./suspensions.js";
-import { createStatusRuntime, feedEvent } from "./status-observer.js";
 import { createDaemonPlanner, createRoleRestart } from "./planner.js";
 
 const CURSOR_SUBSCRIBER = "captain";
@@ -55,7 +57,7 @@ export interface DaemonHandle {
   tickDelivery: (() => Promise<void>) | undefined;
   tickProbe: (() => Promise<void>) | undefined;
   /** #589: the mailbox-rotation tick, exposed for tests — also touches the
-   *  running-marker heartbeat (see exit-marker.ts). undefined when rotation
+   *  running-marker heartbeat (see exit-marker.ts in @squadrant/patrol). undefined when rotation
    *  is disabled (rotationIntervalMs <= 0). */
   tickRotation: (() => Promise<void>) | undefined;
 }
@@ -379,7 +381,13 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
 
   // ── Server + timers ───────────────────────────────────────────────────────
 
-  const server = createServer(ctx, { buildHealth, gatherSnapshotInputs, cancelPromotionsFor, broadcast });
+  const tabs = createTabInput(ctx);
+  const server = createServer(ctx, { buildHealth, gatherSnapshotInputs, cancelPromotionsFor, broadcast }, tabs);
+  const connections = new Set<Socket>();
+  server.on("connection", (conn) => {
+    connections.add(conn);
+    conn.on("close", () => connections.delete(conn));
+  });
   // #535: greppable boot marker — a restart must be diagnosable from the log,
   // never inferred from process START time.
   log(`boot pid=${process.pid} version=${pkgVersion} socket=${ctx.sockPath} stateRoot=${stateRoot}`);
@@ -390,54 +398,24 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   // after the fact from unrelated timestamps.
   const bootTs = new Date().toISOString();
   {
-    const sendDownAlert = (startTs: string, endTs: string, minutes: number, reasonText: string) => {
-      const text = formatDownAlertText({ startTs, endTs, minutes, reasonText });
-      // Same project-list source as the Tier 2 snapshot below — injectable
-      // for tests, defaults to every configured project in production.
-      const alertProjects = opts.registeredProjects ?? Object.keys(loadConfigOrLastGood().projects);
-      for (const project of alertProjects) {
-        appendCaptainMessage({ stateRoot, project, text, source: "daemon" })
-          .catch((e) => log(`boot-gap alert failed project=${project}: ${(e as Error).message}`));
-      }
-    };
-
-    const { marker, gapMs } = consumeExitMarker(stateRoot);
-    // Read BEFORE writing this boot's own fresh running marker below.
-    const prevRunning = readRunningMarker(stateRoot);
+    const last = readLastExit(stateRoot, Date.parse(bootTs));
+    log(last.log);
     // #1112: the downtime/sleep between the previous daemon's last sign of life and
     // this boot must not count against awake-time budgets (a restart after an
     // overnight sleep would otherwise fire the task ceiling at once).
-    {
-      const prevTs = marker?.ts ?? prevRunning?.lastHeartbeatTs;
-      const prevMs = prevTs ? new Date(prevTs).getTime() : NaN;
-      if (Number.isFinite(prevMs) && suspensions) {
-        const gap = suspensions.recordBootGap(prevMs, Date.now());
-        if (gap) observer?.noteSuspension(gap);
+    if (last.lastSignMs !== undefined && suspensions) {
+      const gap = suspensions.recordBootGap(last.lastSignMs, Date.now());
+      if (gap) observer?.noteSuspension(gap);
+    }
+    if (last.notice) {
+      // Same project-list source as the Tier 2 snapshot below — injectable
+      // for tests, defaults to every configured project in production.
+      for (const project of opts.registeredProjects ?? Object.keys(loadConfigOrLastGood().projects)) {
+        appendCaptainMessage({ stateRoot, project, text: last.notice, source: "daemon" })
+          .catch((e) => log(`boot-gap alert failed project=${project}: ${(e as Error).message}`));
       }
     }
-    if (marker) {
-      log(`previous exit ts=${marker.ts} reason=${marker.reason} gap=${((gapMs ?? 0) / 1000).toFixed(1)}s`);
-      if ((gapMs ?? 0) > 60_000) sendDownAlert(marker.ts, bootTs, Math.round((gapMs ?? 0) / 60_000), marker.reason);
-    } else if (prevRunning) {
-      // #589: a running marker survived with no exit marker to explain it —
-      // the prior daemon died without running any JS shutdown code (SIGKILL,
-      // OOM, power loss). Without this heartbeat marker, this is exactly the
-      // silent case #589 is about: it would read as "previous exit: none",
-      // indistinguishable from a genuine first boot.
-      const lastHeartbeatMs = new Date(prevRunning.lastHeartbeatTs).getTime();
-      const uncleanGapMs = Math.max(0, Date.now() - lastHeartbeatMs);
-      log(`previous exit: UNCLEAN (no marker; last heartbeat ${prevRunning.lastHeartbeatTs}, gap=${(uncleanGapMs / 1000).toFixed(1)}s)`);
-      if (uncleanGapMs > 60_000) {
-        sendDownAlert(
-          prevRunning.lastHeartbeatTs, bootTs, Math.round(uncleanGapMs / 60_000),
-          "unclean/unknown — no exit marker, likely SIGKILL/OOM/power-loss",
-        );
-      }
-    } else {
-      log("previous exit: none (clean or first boot)");
-    }
-    // A fresh running marker for THIS boot, regardless of which branch above
-    // fired — the rotation-tick heartbeat below re-touches lastHeartbeatTs.
+    // A fresh running marker for THIS boot — the rotation-tick heartbeat below re-touches lastHeartbeatTs.
     writeRunningMarker(stateRoot, { pid: process.pid, bootTs, lastHeartbeatTs: bootTs }, log);
   }
 
@@ -476,6 +454,8 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
           saveDecisionDocument: opts.saveDecisionDocument,
         })(ev),
       },
+      // t104: tool calls as the module reports them take the way of the hooks' events.
+      tools: { stateRoot, config: loadConfigOrLastGood, applyEvent: (project, event) => ctx.d.handle({ kind: "event", project, event }) },
     });
     const captainNotify = async (project: string, text: string) => {
       await Promise.resolve(ctx.notifyFault(project, text));
@@ -508,6 +488,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       },
     });
     ctx.plugin = pluginControl.registry;
+    ctx.expectPluginHello = pluginControl.expectHello;
     ctx.pluginSubmit = createPluginSubmit({
       route: pluginControl.registry,
       log,
@@ -556,6 +537,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     crewHasPane = crewCompact.hasPane;
     ctx.requestCrewCompact = crewCompact.request;
     ctx.cancelCrewCompact = crewCompact.cancel;
+    ctx.compactCrewNow = crewCompact.compactNow;
     ctx.crewCompactHolds = crewCompact.holdsCrew;
     ctx.crewCompactBegin = crewCompact.compactBegin;
     ctx.crewCompactDone = crewCompact.compactDone;
@@ -625,7 +607,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       stateRoot, now: () => Date.now(),
       on: () => patrolOn(loadConfigOrLastGood()),
       off: () => forgetRun(stateRoot),
-      registered: () => { try { launchctl(["print", job]); return true; } catch { return false; } },
+      registered: () => { try { launchctl(["print", job]); return true; } catch { /* harmless: an error is the answer: it is not registered */ return false; } },
       start: () => { try { launchctl(["kickstart", job]); } catch (e) { log(`patrol could not be started: ${(e as Error).message}`); } },
     });
     patrolTimer = setInterval(() => watch.tick(), 60_000);
@@ -645,7 +627,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     rotationTick = async () => {
       try {
         let entries: string[];
-        try { entries = await readdir(inboxPath); } catch { return; }
+        try { entries = await readdir(inboxPath); } catch { /* harmless: nothing was ever put into the inbox */ return; }
         const projects = new Set(
           entries.filter((e) => e.endsWith(".log")).map((e) => e.slice(0, -".log".length)),
         );
@@ -694,14 +676,21 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       if (suspensionTimer) clearInterval(suspensionTimer);
       observer?.flush(true);
       if (rotationTimer) clearInterval(rotationTimer);
-      try { ctx.cmuxEventsBridge.stop(); } catch { /* best-effort */ }
-      try { ctx.telegramBridge?.stop(); } catch { /* best-effort */ }
-      try { ctx.codexDriver.stop?.(); } catch { /* best-effort */ }
+      try { ctx.cmuxEventsBridge.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+      try { ctx.telegramBridge?.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
       for (const kill of ctx.activeHeadlessKills) kill();
+      // t121: the tabs go before codex. A tab that is still connected would send its lines to an agent that is gone.
+      const lines = tabs.release();
+      if (lines) await lines;
+      try { ctx.codexDriver.stop?.(); } catch { /* harmless: the daemon ends, and this ends with it */ }
       try { await abandonCompacts?.(); } catch (e) { log(`compact notices on stop failed: ${(e as Error).message}`); }
-      try { await pluginControl?.close(); } catch { /* best-effort */ }
-      try { await ctx.routerService?.stop(); } catch { /* best-effort */ }
-      return new Promise<void>((resolve) => server.close(() => { log(`exit-complete pid=${process.pid}`); resolve(); }));
+      try { await pluginControl?.close(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+      try { await ctx.routerService?.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+      return new Promise<void>((resolve) => {
+        // close() waits for every open connection, and its other end may never hang up.
+        const cut = setTimeout(() => { for (const conn of connections) conn.destroy(); }, STOP_WAIT_MS);
+        server.close(() => { clearTimeout(cut); log(`exit-complete pid=${process.pid}`); resolve(); });
+      });
     },
     tickDelivery: deliveryTick,
     tickProbe: probeTick,

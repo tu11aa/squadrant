@@ -2,12 +2,14 @@
 // the setup steps, and runs the daily work. Sessions are only ever touched through `PlannerHost`.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
 import {
-  isLinkedWorktree, plannerScope, TERMINAL_STATES,
+  isLinkedWorktree, plannerScope, reportFault, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
-  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes } from "@squadrant/shared";
+  type ContextBudget, type PlannerOp, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes, patrolHealers, patrolHealsPerDay } from "@squadrant/shared";
+import { isOverloaded, privateIn, readRunState, type CleanNames } from "@squadrant/patrol";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
 import { captainPaneAllows } from "../daemon/captain-noise.js";
@@ -18,21 +20,26 @@ import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, moreWork, oldStep, o
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
+import { knownOpen, staysOpen } from "./follow-ups.js";
 import { createPatrol } from "./patrol-run.js";
 import type { PlanReviewResult } from "./plan-review.js";
-import { keptOf } from "./review.js";
+import { asksForWork, keptOf } from "./review.js";
+import { openOf, roundsOf } from "./rounds.js";
 import { whereCards, whereRows, type WhereCard } from "./where.js";
 import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
-import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, NotFinished, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
+import { createHealer, type Issues } from "./heal.js";
+import { lookAtFix, ownWords } from "./fault-gate.js";
+import { checkFinished, conflictOf, conflictSays, defaultBranch, howToMerge, movedSince, NotFinished, UNREAD, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
-import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
+import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog, writeRound } from "./records.js";
 import type { Power } from "./power.js";
 import { checkWorkflowText, plannerSettings, saveWorkflowText, saysWorkflow, withSettings, workflowView } from "./settings.js";
 import { statusText } from "./status-text.js";
 import { ticketsOf } from "./tickets.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
+import { headline, Refused, whatHappened } from "./refused.js";
 import { endLeftover, loadWorkflow, markAsked, runCommand } from "./workflow.js";
 import { readSideRecord } from "../side-session.js";
 
@@ -86,6 +93,12 @@ export interface PlannerHost {
   planReviewCommand?(project: string, task: string): string;
   /** The commit a merged pull request became in its base. */
   mergeCommit?(url: string): Promise<string | undefined>;
+  /** The tickets of the repository in `root`. */
+  issues?(root: string): Issues;
+  /** Is the project's workspace open, so that a session can be started in it? */
+  canOpen?(project: string): Promise<boolean>;
+  /** How full the machine is. */
+  load?(): { load: number; cores: number };
   /** The version of the project's product that is installed on this machine and the one that runs, where the host knows it. */
   builds?(root: string): { installed?: string; running?: string } | undefined;
 }
@@ -117,12 +130,18 @@ export interface PlannerDeps {
   /** #1320: the module inside a session; without it no captain is compacted. */
   plugin?(): PluginRoute | undefined;
   meter?(session: MeterableTask): ContextMeter;
+  /** t86: compact an idle crew through the module in its session; resolves with the reason when it did not happen. */
+  compactCrew?(project: string, crewTaskId: string, keep: string): Promise<string | undefined>;
+  /** t86: the sizes over which a session at work is compacted; without it none is. */
+  budget?(project: string): ContextBudget;
   /** How long a reopened session may take until its module answers. */
   moduleWaitMs?: number;
   /** The wait before a reopening that failed is tried again; it doubles each time. */
   reopenAgainMs?: number;
   /** How strict the evidence gate is; only `off` differs here. */
   verifyGate?(project: string): VerifyGatePolicy;
+  /** Where Patrol's reports go; without it none is written. */
+  patrolReports?: string;
   /** t35: keeps the machine awake while automatic mode has something to do. */
   power?: Power;
   /** Write the operator's config. */
@@ -136,11 +155,13 @@ const PICKUP_TIMEOUT_MS = 2 * 60_000;
 const DELIVER_FOR_MS = 5 * 60_000;
 const DELIVER_EVERY_MS = 10_000;
 const PR_EVERY_MS = 5 * 60_000;
+const SOURCE_EVERY_MS = 60_000;
+const WORKSPACE_EVERY_MS = 30_000;
 /** t57: a little over what the reviewer itself has, so that it says why it stopped. */
 const PLAN_REVIEW_MS = 20 * 60_000;
 /** The base and the branch changed the same files: no step may run on that. */
-class Conflicted extends Error {
-  constructor(base: string, readonly conflict: Conflict) { super(conflictSays(base, conflict)); }
+class Conflicted extends Refused {
+  constructor(base: string, readonly conflict: Conflict) { const says = conflictSays(base, conflict); super(says, [headline(says)]); }
 }
 /** #1320: a smaller context is not worth a compact. */
 export const ROLL_FROM_TOKENS = 100_000;
@@ -151,6 +172,15 @@ const REOPEN_AGAIN = 3;
 /** A message with this reason was dropped only because nobody was there: a start sends it after all. */
 const SESSION_CLOSED = "its session is closed; it gets this when it is resumed";
 const KEEP = "Keep the task, the accepted plan and its file, the decisions made, the dead ends and the first step to build.";
+const KEEP_FOR: Record<NonNullable<PlannerOp["for"]>, string> = {
+  findings: "Keep the task, the accepted plan and its file, the worktree, the decisions made, the dead ends, what was built and where, and how it is tested. A review looked at the work; what it found comes next, in full.",
+  work: "Keep the task, the accepted plan and its file, the worktree, the decisions made, the dead ends, what is built and committed, what is left, and the next step.",
+};
+/** t86: a session that is over its limit is measured this often, and set out to compact again only after it grew by this much. */
+const SIZE_EVERY_MS = 30_000;
+const TRIM_AGAIN_TOKENS = 100_000;
+/** t86: that long after the operator typed in a tab it is theirs: nothing is compacted there while it works. */
+const TALKING_MS = 10 * 60_000;
 /** A session that got a message and is still idle after this long has nothing more to say. */
 const SETTLED_MS = 10_000;
 /** How long after a captain's turn end it is asked for a missing report: the operator may be about to type. */
@@ -243,6 +273,12 @@ export function createPlanner(deps: PlannerDeps) {
         else if (entry) copyMessage(deps.docsRoot, t, entry, deps.now());
       } catch (e) { deps.log(`planner: copy of ${t.project}/${t.id} failed: ${(e as Error).message}`); }
     },
+    keepRound(t, n, text) {
+      try { return writeRound(deps.docsRoot, t, n, text); } catch (e) {
+        reportFault({ area: "planner", what: "the file of a review was not written", error: e, project: t.project, first: true });
+        return undefined;
+      }
+    },
     failed: (t, what, reason, by) => tellFailure(t, what, reason, by),
     cap: () => plannerSettings(deps.config()).sessions,
     saveSettings: (patch) => { if (!deps.saveConfig) throw new Error("this daemon cannot change the config"); deps.saveConfig(withSettings(deps.config(), patch)); },
@@ -251,13 +287,19 @@ export function createPlanner(deps: PlannerDeps) {
     patrolOn: () => patrolOn(deps.config()),
     addReview: (project) => addReviewStep(deps.docsRoot, project),
     rolls(t) {
-      const h = t.holder;
-      if (!deps.plugin?.() || !h?.side) return false;
-      const size = (deps.meter ?? meterTask)({ provider: h.agent, sessionId: h.sessionId, cwd: h.cwd });
-      if (size === "unknown") deps.log(`planner: ${t.project}/${t.id}: the size of its context is unknown; it is not compacted before it builds`);
-      return size !== "unknown" && size.tokens >= ROLL_FROM_TOKENS;
+      if (!canCompact(t)) return false;
+      const size = sizeOf(t);
+      if (size === undefined) deps.log(`planner: ${t.project}/${t.id}: the size of its context is unknown; it is not compacted before it builds`);
+      return size !== undefined && size >= ROLL_FROM_TOKENS;
     },
   });
+  /** Is there a way to compact its session? A crew goes through the queue of `crew compact`, which holds what is sent to it. */
+  function canCompact({ holder: h }: PlannerTask): boolean { return !!deps.plugin?.() && !!(h?.side || (h?.crewTaskId && deps.compactCrew)); }
+  /** Live context of its session in tokens; undefined when it cannot be read. */
+  function sizeOf({ holder: h }: PlannerTask): number | undefined {
+    const size = (deps.meter ?? meterTask)({ provider: h!.agent, sessionId: h!.sessionId, cwd: h!.cwd });
+    return size === "unknown" ? undefined : size.tokens;
+  }
   const { internal } = engine;
   const auto = createAutoRun({
     saferRuns: internal.saferRuns, noPlan: internal.noPlan, checkAsked: internal.checkAsked, checkGoalLive: internal.checkGoalLive,
@@ -266,9 +308,71 @@ export function createPlanner(deps: PlannerDeps) {
     askCommander: (project, text) => forget(deps.toCommander(project, text), `asking the commander for a goal check in ${project}`),
     store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
-    reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
+    reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { /* harmless: the board says that done.yaml cannot be read */ return false; } },
     settings: () => plannerSettings(deps.config()),
+    healing: () => projects().some((p) => store.list(p).some((t) => t.fault && !hasEnded(t))),
   });
+
+  /** The project squadrant is developed in: its package.json has the name. */
+  let source: { at: number; name?: string } | undefined;
+  function sourceProject(): string | undefined {
+    if (!source || deps.now() - source.at >= SOURCE_EVERY_MS) {
+      source = { at: deps.now() };
+      for (const p of projects()) {
+        // harmless: a project without a readable package.json is not squadrant
+        try { if ((JSON.parse(readFileSync(join(deps.config().projects[p].path, "package.json"), "utf-8")) as { name?: string }).name === "squadrant") { source.name = p; break; } } catch { continue; }
+      }
+    }
+    return source.name && enabled(source.name) ? source.name : undefined;
+  }
+  /** A session opens in the workspace of its project. Asked every half minute at most; what is not known yet is not open. */
+  let workspace: { project: string; at: number; open: boolean } | undefined;
+  function workspaceOpen(project: string): boolean {
+    const ask = deps.host()?.canOpen;
+    if (!ask) return true;
+    if (workspace?.project !== project || deps.now() - workspace.at >= WORKSPACE_EVERY_MS) {
+      workspace = { project, at: deps.now(), open: workspace?.project === project && workspace.open };
+      forget(ask(project).then((open) => { workspace = { project, at: deps.now(), open }; }), `looking for the workspace of ${project}`);
+    }
+    return workspace.open;
+  }
+  const PATROL_ACTS: PlannerActor = { role: "daemon", via: "patrol" };
+  const healer = createHealer({
+    store, stateRoot: deps.stateRoot, ...(deps.patrolReports ? { reports: deps.patrolReports } : {}), now: deps.now, log: deps.log, view,
+    on: () => patrolOn(deps.config()), project: sourceProject,
+    limits: () => ({ healers: patrolHealers(deps.config()), perDay: patrolHealsPerDay(deps.config()) }),
+    held(project) {
+      const paused = auto.pausedUntil(), full = plannerSettings(deps.config()).sessions, machine = deps.host()?.load?.();
+      if (deps.now() < paused) return `the model API is in trouble; nothing new starts before ${new Date(paused).toTimeString().slice(0, 5)}`;
+      if (readRunState(deps.stateRoot)?.offline) return "there is no network";
+      if (machine && isOverloaded(machine)) return "the machine is overloaded";
+      if (auto.atWork() >= full) return `${full} session${full === 1 ? " is" : "s are"} at work, which is the limit`;
+      return workspaceOpen(project) ? undefined : `the workspace of ${project} is not open here (squadrant launch ${project})`;
+    },
+    act: (project, action) => { take(project, action, PATROL_ACTS); },
+    heal(project, c) { const { task, effects } = internal.heal(project, c); for (const e of effects) carryOut(e); return task; },
+    causeKnown: internal.causeKnown,
+    secondAttempt: (project, id, reason) => { for (const e of internal.secondAttempt(project, id, reason)) carryOut(e); stopSteps(); },
+    faultBack: internal.faultBack,
+    note(project, id, text) {
+      const t = store.get(project, id)!;
+      if (isUp(t)) internal.post(project, id, "note", "patrol", text);
+      else engine.apply(project, { type: "task.edit", id, text: `${t.text}\n\n${text}` }, { role: "daemon", via: "daemon" });
+    },
+    heldBy: engine.heldBy, names: cleanNames,
+    issues: (project) => deps.host()?.issues?.(deps.config().projects[project].path),
+    where: whereCommit,
+    toCommander: (project, text) => forget(deps.toCommander(project, text, "patrol"), `telling the commander of ${project} about a fault`),
+  });
+  /** One commit, looked up as the work of a card is. */
+  async function whereCommit(project: string, c: { sha: string; pr?: string }): Promise<{ merged?: boolean; running?: boolean }> {
+    const root = deps.config().projects[project].path, here = deps.host()?.builds?.(root);
+    const base = loadWorkflow(deps.docsRoot, project)?.base ?? await defaultBranch(root);
+    const running = (await runningOf(project, root)) ?? here?.running;
+    const card = { project, id: "", title: "", finished: { check: { sha: c.sha, ...(base ? { base } : {}) } }, ...(c.pr ? { pr: { url: c.pr, state: "merged" } } : {}) } as unknown as PlannerTask;
+    const [found] = await whereCards({ root, cards: [card], mergeCommit, ...(here?.installed ? { installed: here.installed } : {}), ...(running ? { running } : {}) });
+    return { ...(found.merged === undefined ? {} : { merged: found.merged }), ...(found.running === undefined ? {} : { running: found.running }) };
+  }
 
   const patrol = createPatrol({
     store, now: deps.now, log: deps.log, board: (names) => board(names),
@@ -309,7 +413,7 @@ export function createPlanner(deps: PlannerDeps) {
   function exclusive(project: string, id: string, f: () => Promise<void>): Promise<void> {
     const k = key(project, id);
     const run = (busy.get(k) ?? Promise.resolve()).then(f);
-    const quiet: Promise<void> = run.catch(() => {}).then(() => { if (busy.get(k) === quiet) busy.delete(k); });
+    const quiet: Promise<void> = run.catch(() => { /* harmless: whoever asked for it got the failure */ }).then(() => { if (busy.get(k) === quiet) busy.delete(k); });
     busy.set(k, quiet);
     return run;
   }
@@ -363,7 +467,9 @@ export function createPlanner(deps: PlannerDeps) {
     if (!t) return;
     try {
       const plugin = deps.plugin!()!;
-      const target: PluginTarget = { role: "side", project, name: t.holder!.side! };
+      const { side, crewTaskId } = t.holder!;
+      const target: PluginTarget = side ? { role: "side", project, name: side } : { role: "crew", taskId: crewTaskId! };
+      const keep = t.op!.for ? KEEP_FOR[t.op!.for] : KEEP;
       if (!isUp(t)) {
         const host = deps.host();
         if (!host) throw new Error("the daemon has no way to open sessions");
@@ -376,7 +482,12 @@ export function createPlanner(deps: PlannerDeps) {
         }
       }
       if (!on()) return; // dropped or closed meanwhile
-      const offer = await plugin.offer(target, { verb: "compact", args: { instructions: KEEP } });
+      if (!side) {
+        const why = await deps.compactCrew!(project, crewTaskId!, keep);
+        if (why !== REGISTRY_CLOSED) internal.compactOver(project, id, why);
+        return;
+      }
+      const offer = await plugin.offer(target, { verb: "compact", args: { instructions: keep } });
       if (!offer.picked) {
         internal.compactOver(project, id, offer.why === "off" ? "plugin control is off"
           : "no module answered in its session; a session opened by an older version has to be closed and resumed once");
@@ -388,7 +499,51 @@ export function createPlanner(deps: PlannerDeps) {
       internal.compactOver(project, id, r.status === "done" ? undefined : r.reason ?? r.status);
     } catch (e) {
       internal.compactOver(project, id, (e as Error).message);
+      wake(project, id); // it could not be opened for the compact: tried once more, for what it has to solve
     }
+  }
+
+  /** t86: is its turn over, with nothing of its own still running? */
+  const isIdle = (t: PlannerTask) => { const a = factsOf(t).activity; return a?.activity === "idle" && !a.backgroundWork; };
+  /** t86: the crews of a captain that gets findings: they get their part of them next, so the large ones are compacted now. */
+  function compactCrews(t: PlannerTask): void {
+    for (const c of store.list(t.project)) {
+      if (c.parent !== t.id || hasEnded(c) || c.question || c.setup || c.stopping || c.closing || !c.holder || !isIdle(c) || !isLarge(c)) continue;
+      if (internal.compactAsked(c.project, c.id, "findings")) carryOut({ kind: "compact", project: c.project, task: c.id });
+    }
+  }
+  const isLarge = (t: PlannerTask) => canCompact(t) && (sizeOf(t) ?? 0) >= ROLL_FROM_TOKENS;
+
+  /** When each session at work was last measured. */
+  const measured = new Map<string, number>();
+  /**
+   * t86: a session that grew over its limit while it works is compacted at a safe point: between two turns. One that is
+   * in a turn is asked to end it; one that idles while its crews or a background task work is compacted as it is.
+   */
+  function watchSize(t: PlannerTask, now: number): void {
+    const { project, id, holder: h, trim } = t, k = key(project, id);
+    if (!h || !canCompact(t)) return;
+    const busyWith = t.stage !== "progress" || t.finished || t.finishing || t.question || t.gaveUp || t.more || t.parked || t.setup || t.stopping || t.closing || !isUp(t);
+    if (busyWith) { if (trim?.asked) internal.trimOff(project, id); return; }
+    if ((t.op && !t.op.failed) || busy.has(k) || t.messages.some((m) => m.state === "pending")) return;
+    const { activity: a, crew } = factsOf(t);
+    if (crew?.operatorHold || now - (t.operatorPrompt?.at ?? -Infinity) < TALKING_MS) return;
+    const idle = a?.activity === "idle";
+    if (trim?.asked) {
+      const got = t.messages.filter((m) => m.kind === "note" && m.state === "delivered").at(-1)?.settledAt ?? 0;
+      // The turn that read it is over, and stays over. It can end before the delivery is confirmed: then it is idle since before that.
+      if (idle && (a.at > got ? now - a.at >= SETTLED_MS : now - got >= SILENT_AFTER_MS) && internal.compactAsked(project, id, "work")) carryOut({ kind: "compact", project, task: id });
+      return;
+    }
+    if (now - (measured.get(k) ?? -Infinity) < SIZE_EVERY_MS) return;
+    measured.set(k, now);
+    const budget = deps.budget?.(project);
+    if (!budget?.enabled) return;
+    const tokens = sizeOf(t), limit = h.role === "captain" ? budget.captainHard : budget.crewGate;
+    if (tokens !== undefined && tokens < limit && trim) internal.trimOff(project, id); // compacted by hand, or a new session
+    if (tokens === undefined || tokens < Math.max(limit, trim ? trim.tokens + TRIM_AGAIN_TOKENS : 0)) return;
+    if (a?.activity === "busy") internal.trimAsked(project, id, tokens);
+    else if (idle && now - a.at >= SETTLED_MS && internal.compactAsked(project, id, "work", tokens)) carryOut({ kind: "compact", project, task: id });
   }
 
   /** The task's worktree first (it may install dependencies for minutes), then the restart: the tab never sits empty for it. */
@@ -545,6 +700,18 @@ export function createPlanner(deps: PlannerDeps) {
     if (a && ["idle", "busy", "waiting"].includes(a.activity) && a.at > t.op.at) internal.opDone(t.project, t.id, "reopen");
   }
 
+  /** t112: a failed compact is no news once its session works on the message that waited for it. */
+  function watchCompactFailed(t: PlannerTask): void {
+    if (t.op?.what !== "compact" || !t.op.failed) return;
+    const built = t.messages.filter((m) => m.kind === "plan-accepted").at(-1);
+    const a = factsOf(t).activity;
+    if (built?.state !== "delivered" || !a) return;
+    // `a.at` is when the turn started or ended. The turn of the message starts before its delivery is confirmed, so a
+    // running one counts from when the message was let go; an ended one only when it ended after the confirmation.
+    const worked = a.activity === "busy" || a.activity === "waiting" ? a.at >= built.at : a.activity === "idle" && a.at > built.settledAt!;
+    if (worked) internal.compactPassed(t.project, t.id);
+  }
+
   function watchStop(t: PlannerTask): void {
     if (!t.stopping) return;
     const stop = t.messages.filter((m) => m.kind === "stop").at(-1);
@@ -564,7 +731,9 @@ export function createPlanner(deps: PlannerDeps) {
     const crew = t.holder?.role !== "captain" && !!t.more && !!nudge;
     if ((t.holder?.role !== "captain" && !crew) || (t.stage !== "planning" && t.stage !== "progress")) return;
     if (turn?.waits || childAtWork(t)) { if (nudge?.silentAt) internal.silent(project, id, false); return; }
-    if (t.question || t.finished || t.gaveUp || (t.stage === "planning" && t.plan && !t.plan.acceptedAt)) return;
+    // A healer without a cause to fix reported all there is: its card waits for the operator.
+    if (t.fault && t.parked) return;
+    if (t.trim?.asked || t.question || t.finished || t.gaveUp || (t.stage === "planning" && t.plan && !t.plan.acceptedAt)) return;
     if (t.setup || t.stopping || t.closing || t.messages.some((m) => m.state === "pending")) return;
     const a = factsOf(t).activity;
     if (a?.activity !== "idle" || a.backgroundWork) return;
@@ -681,6 +850,8 @@ export function createPlanner(deps: PlannerDeps) {
     for (const p of projects()) for (const t of store.list(p)) {
       const w = view(t).waiting;
       const k = key(p, t.id);
+      // Patrol goes on with it by itself.
+      if (w && healer.goesOn(t)) continue;
       // A silent captain is one notice, however often it runs and stops again until someone says something.
       // Nor is a card news that waits again with what it waited with before (#1318).
       if (!w) { if (!t.nudge?.silentAt && !moreWork(t)) announced.delete(k); continue; }
@@ -726,13 +897,17 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   /** What the commands know about the task. Only ever variables: a title is never part of a command. */
-  function stepEnv(t: PlannerTask, c: PlannerCheck, pr?: string): Record<string, string> {
+  async function stepEnv(t: PlannerTask, c: PlannerCheck, pr?: string): Promise<Record<string, string>> {
     // Without a text both stay empty: the title of a task is private.
     const text = c.prText ? readFileSync(c.prText, "utf-8") : "";
     const [title, ...body] = text.split("\n");
     const file = join(runsDir(t), "pr-body.md");
     mkdirSync(runsDir(t), { recursive: true });
-    writeFileSync(file, `${body.join("\n").trim()}\n`);
+    // What its reviews left open goes along (t87); without a text of its own there is nothing to add it to. The gate looked
+    // at the session's text only, so these words are looked at here.
+    const names = await cleanNames(t.project);
+    const parts = [body.join("\n").trim(), text && knownOpen(t, store.list(t.project), (x) => privateIn(x, names).length > 0)].filter(Boolean);
+    writeFileSync(file, `${parts.join("\n\n")}\n`);
     return {
       SQUADRANT_PROJECT: t.project, SQUADRANT_TASK: t.id, SQUADRANT_BRANCH: c.branch ?? "", SQUADRANT_SHA: c.sha ?? "", SQUADRANT_BASE: c.base ?? "",
       SQUADRANT_PR: pr ?? "", SQUADRANT_PR_TITLE: title.trim(), SQUADRANT_PR_BODY: file,
@@ -750,7 +925,8 @@ export function createPlanner(deps: PlannerDeps) {
     if (!s) {
       const ended = internal.workflowDone(project, id, run.at);
       if (ended === "done" || (ended && store.get(project, id)?.stage === "done")) {
-        deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
+        // What Patrol did by itself is in its report.
+        if (run.by.via !== "patrol") deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
         // What it merged may be in the way of work that waits for the operator.
         forget(checkConflicts(project), `looking for conflicts in ${project}`);
         forget(lookWhere(), "looking up where the work is");
@@ -769,14 +945,14 @@ export function createPlanner(deps: PlannerDeps) {
         // The card's own word on its pull request can be old, or about another one: GitHub is asked about this branch.
         const pr = await facts();
         if (pr?.state === "merged" && pr.head === c.sha) { internal.workflowPr(project, id, pr.url, pr.state); internal.workflowSkip(project, id, run.at, `${pr.url} is merged with exactly this commit`); return; }
-        if (pr?.state !== "open" && !c.prText) throw new Error("there is no pull request yet, and no text for one was reported. Send it back, so that its session reports again");
+        if (pr?.state !== "open" && !c.prText) throw new Refused("there is no pull request yet, and no text for one was reported. Send it back, so that its session reports again", ["there is no pull request yet"]);
         // The base may have moved since the work was checked: found here, nothing is pushed or merged on top of it.
         const conflict = c.base ? await conflictOf(c.cwd, c.base) : undefined;
         if (conflict) throw new Conflicted(c.base!, conflict);
       }
       // A session step may commit; everything else that was checked must still hold, before every step.
       const moved = s.reported ? undefined : await movedSince(c, { commits: run.steps.slice(0, i).some((x) => x.session) });
-      if (moved) throw new Error(`${moved}. Send it back, so that its work is checked again`);
+      if (moved) { const says = `${moved}. Send it back, so that its work is checked again`; throw moved === UNREAD ? new Error(says) : new Refused(says, [moved]); }
       if (stop.signal.aborted) return;
       // Only now: a session is told of its step when this is written.
       if (s.state === "waiting") internal.workflowStep(project, id, run.at, s.name, "running");
@@ -784,35 +960,58 @@ export function createPlanner(deps: PlannerDeps) {
       const command = s.run ?? s.check;
       // A merged one counts only when this run merged it: on a branch that is used again it is an old one.
       const mergedNow = (url: string) => { const p = store.get(project, id)?.pr; return p?.url === url && p.state === "merged" && p.at >= run.at; };
-      const before = command ? await host?.prOf(c.cwd).catch(() => undefined) : undefined;
+      const before = command ? await host?.prOf(c.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
+      const env = command ? await stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined) : {};
       if (stop.signal.aborted) return;
-      if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile, signal: stop.signal });
-      keepReview();
-      const pr = await host?.prOf(c.cwd).catch(() => undefined);
+      const ran = command ? runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env, timeoutMs: s.timeoutMs, logFile, signal: stop.signal }) : Promise.resolve();
+      if (!await reviewed(await ran.then(() => undefined, (e: Error) => e))) return;
+      const pr = await host?.prOf(c.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
       if (pr) internal.workflowPr(project, id, pr.url, pr.state, pr.draft);
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
     const logFile = newLog(t, `${run.phase === "pre" ? "pre" : "step"}-${i + 1}`);
-    /** A review that passed or found something leaves what it learned; one that was not made leaves nothing. */
-    const keepReview = () => {
-      const sha = t.finished?.check?.sha;
-      const left = s.review && sha && existsSync(logFile) ? keptOf(readFileSync(logFile, "utf-8")) : undefined;
-      if (left) internal.reviewed(project, id, run.at, { sha: sha!, ...left });
+    const conflictNow = async (c: PlannerCheck | undefined) => (c?.base ? await conflictOf(c.cwd, c.base).catch(() => /* harmless: the step itself did not pass, and that is told */ undefined) : undefined);
+    /**
+     * t86: is the step through, once its command is? Throws what broke it. A review that was completed says what it found,
+     * and what follows from that is counted on the card, not told by the exit code. One that was not made, and a command of
+     * the operator's own, pass or fail like any step.
+     */
+    const reviewed = async (broke: Error | undefined): Promise<boolean> => {
+      if (stop.signal.aborted) { if (broke) throw broke; return false; }
+      const c = t.finished!.check!;
+      const said = s.review && c.sha && existsSync(logFile) ? keptOf(readFileSync(logFile, "utf-8")) : undefined;
+      if (!said) { if (broke) throw broke; return true; }
+      const asks = asksForWork(said, openOf(roundsOf(t)));
+      // Why there is more to solve than the findings: the base moved meanwhile.
+      const conflict = asks ? await conflictNow(c) : undefined;
+      if (stop.signal.aborted) return false;
+      const end = internal.reviewed(project, id, run.at, s.name, c.sha!, said, conflict && { says: `${conflictSays(c.base!, conflict)} ${howToMerge(conflict)}`, files: conflict.files });
+      // The review left nothing to solve, so something else in the command failed.
+      if (end === "ok" && broke && !asks) throw broke;
+      if (end === "back" || end === "stop") sentBack(`the review found something to solve`);
+      return end === "ok";
+    };
+    /** The step did not pass, and the card says what follows: its session hears it, and the operator when it was their "done". */
+    const sentBack = (why: string) => {
+      const now = store.get(project, id);
+      if (now?.op?.what === "compact" && now.op.for === "findings" && !now.op.failed) carryOut({ kind: "compact", project, task: id });
+      if (now?.messages.some((m) => m.state === "pending")) wake(project, id);
+      if (now?.fixing?.review && !now.finishing) compactCrews(now);
+      if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
+      // Their "done" did not go through: they hear it once, and that nothing is asked of them.
+      if (!run.phase && run.by.via !== "patrol") deps.toOperator(project, id, `"${t.title}" [${id}] Done stopped at "${s.name}": ${why}. Its session was told and solves it; Done goes on by itself after that.`);
     };
     const failed = async (e: Error) => {
       if (stop.signal.aborted) return;
-      keepReview();
       const c = t.finished?.check;
       // Why a push, a check or a merge failed is often this: the base moved meanwhile.
-      const conflict = e instanceof Conflicted ? e.conflict : c?.base ? await conflictOf(c.cwd, c.base).catch(() => undefined) : undefined;
+      const conflict = e instanceof Conflicted ? e.conflict : await conflictNow(c);
       if (stop.signal.aborted) return;
       const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(c!.base!, conflict)}` : e.message;
-      internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logFile) ? { log: logFile } : {}) });
-      const now = store.get(project, id);
-      if (now?.messages.some((m) => m.state === "pending")) wake(project, id);
-      if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
-      // Their "done" did not go through: they hear it once, and that nothing is asked of them.
-      if (!run.phase) deps.toOperator(project, id, `"${t.title}" [${id}] Done stopped at "${s.name}": ${e.message}. Its session was told and solves it; Done goes on by itself after that.`);
+      // A step that broke, broke; a conflict found then is what stands in the way besides.
+      const happened = { ...whatHappened(e, s.name), ...(conflict ? { said: [headline(conflictSays(c!.base!, conflict))] } : {}) };
+      internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { happened, ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logFile) ? { log: logFile } : {}) });
+      sentBack(e.message);
     };
     forget(carry().catch(failed).finally(() => { steps.delete(k); drive(project, id, deps.now()); }), `${run.phase === "pre" ? "the steps before review" : "Done"} of ${k}`);
   }
@@ -841,7 +1040,7 @@ export function createPlanner(deps: PlannerDeps) {
   async function checkWork(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
     const root = deps.config().projects[t.project].path;
     let workflow = true, pre = false, base: string | undefined;
-    try { const w = loadWorkflow(deps.docsRoot, t.project); pre = !!w?.pre?.length; workflow = pre || !!w?.steps.length; base = w?.base; } catch { /* a file that cannot be read stops Done, not the report */ }
+    try { const w = loadWorkflow(deps.docsRoot, t.project); pre = !!w?.pre?.length; workflow = pre || !!w?.steps.length; base = w?.base; } catch { /* harmless: a file that cannot be read stops Done, not the report */ }
     const parent = parentOf(t);
     return checkFinished({
       root, claim, workflow, pre, ...(t.checksGoal ? { checksGoal: true } : {}), ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
@@ -850,15 +1049,25 @@ export function createPlanner(deps: PlannerDeps) {
     });
   }
 
+  /** What no ticket and no fix of Patrol's may contain. A project that has the name of a folder in this repository says nothing private. */
+  async function cleanNames(project: string): Promise<CleanNames> {
+    const all = Object.entries(deps.config().projects).filter(([name]) => name !== project);
+    const own = await ownWords(deps.config().projects[project].path);
+    const names = [...new Set(all.flatMap(([name, p]) => [name, ...(p.group ? [p.group] : [])]))].filter((n) => !own.has(n.toLowerCase()) && n !== deps.config().projects[project].group);
+    return { user: basename(homedir()), names };
+  }
+
   /** The local gate. What it refuses is told to the session, and stands on the card. */
   async function gate(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
     try {
       const stale = engine.notEdited(t);
-      const check = await checkWork(t, claim).catch((e: unknown) => { throw stale && e instanceof NotFinished ? new NotFinished([stale, ...e.missing]) : e; });
+      const check = await checkWork(t, claim).catch((e: unknown) => { throw stale && e instanceof NotFinished ? new NotFinished([stale, ...e.missing], e.unread) : e; });
       if (stale) throw new NotFinished([stale]);
+      // Before the first step that pushes: a fix of Patrol's must leak nothing, and says what of the dangerous list it is.
+      if (t.fault && check.code) check.dangers = await lookAtFix(check, await cleanNames(t.project));
       return check;
     } catch (e) {
-      internal.refused(t.project, t.id, e instanceof NotFinished ? e.missing.join(" ") : (e as Error).message);
+      internal.refused(t.project, t.id, e instanceof NotFinished ? e.missing.join(" ") : (e as Error).message, whatHappened(e as Error));
       throw e;
     }
   }
@@ -869,7 +1078,7 @@ export function createPlanner(deps: PlannerDeps) {
     if (!a || a === "unknown" || a === "ended" || a === "gone" || a === "starting") return;
     try {
       if (loadWorkflow(deps.docsRoot, project) !== undefined || !markAsked(deps.docsRoot, project)) return;
-    } catch { return; }
+    } catch { /* harmless: the board says that done.yaml cannot be read */ return; }
     forget(deps.toCommander(project, ASK_ABOUT_DONE), `asking about Done in ${project}`);
   }
 
@@ -883,11 +1092,11 @@ export function createPlanner(deps: PlannerDeps) {
       for (const p of projects()) for (const t of store.list(p)) {
         if (t.stage === "dropped") continue;
         if (t.pr) {
-          const s = t.pr.state === "open" ? await host.prState(t.pr.url).catch(() => undefined) : undefined;
+          const s = t.pr.state === "open" ? await host.prState(t.pr.url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
           if (s) internal.prState(p, t.id, s);
         } else if (t.holder?.cwd && t.holder.cwd !== deps.config().projects[p]?.path && (t.stage === "planning" || t.stage === "progress")) {
           // Nobody told us about a PR: the task's own branch does.
-          const pr = await host.prOf(t.holder.cwd).catch(() => undefined);
+          const pr = await host.prOf(t.holder.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
           if (pr) internal.prFound(p, t.id, pr.url, pr.state, pr.draft);
         }
       }
@@ -897,7 +1106,7 @@ export function createPlanner(deps: PlannerDeps) {
         if (hasEnded(t)) continue;
         for (const { url } of ticketsOf(t)) {
           if (!url.startsWith("https://github.com/")) continue;
-          if (!read.has(url)) read.set(url, host.issue!(url).catch(() => undefined));
+          if (!read.has(url)) read.set(url, host.issue!(url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined));
           const is = await read.get(url);
           if (is) internal.ticketRead(p, t.id, url, is);
         }
@@ -920,14 +1129,14 @@ export function createPlanner(deps: PlannerDeps) {
     try {
       for (const p of only ? [only] : projects()) {
         let w: ReturnType<typeof loadWorkflow>;
-        try { w = loadWorkflow(deps.docsRoot, p); } catch { continue; }
+        try { w = loadWorkflow(deps.docsRoot, p); } catch { /* harmless: the board says that done.yaml cannot be read */ continue; }
         if (!w?.steps.length && !w?.pre?.length) continue;
         for (const t of store.list(p)) {
           const c = t.finished?.check;
           // Finished work waits in whatever stage it was reported from: a captain may report before its plan was accepted.
           if (hasEnded(t) || t.finishing || t.more || t.finished?.for !== "operator" || !c?.code || !c.base) continue;
           const conflict = await conflictOf(c.cwd, c.base);
-          if (conflict && internal.conflicted(p, t.id, c.base, `${conflictSays(c.base, conflict)} ${howToMerge(conflict)}`, conflict.files)) wake(p, t.id);
+          if (conflict && internal.conflicted(p, t.id, c.base, `${conflictSays(c.base, conflict)} ${howToMerge(conflict)}`, conflict.files, { said: [headline(conflictSays(c.base, conflict))] })) wake(p, t.id);
         }
       }
     } finally { checkingConflicts = false; }
@@ -936,7 +1145,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** t57: what the project itself says runs on this machine. */
   function runningOf(project: string, root: string): Promise<string | undefined> {
     let command: string | undefined;
-    try { command = loadWorkflow(deps.docsRoot, project)?.running; } catch { /* said on the board */ }
+    try { command = loadWorkflow(deps.docsRoot, project)?.running; } catch { /* harmless: said on the board */ }
     if (!command) return Promise.resolve(undefined);
     return new Promise((done) => {
       execFile("/bin/sh", ["-c", command], { cwd: root, timeout: 20_000 }, (err, out) => {
@@ -947,7 +1156,7 @@ export function createPlanner(deps: PlannerDeps) {
   }
   const mergeCommits = new Map<string, string>();
   async function mergeCommit(url: string): Promise<string | undefined> {
-    const known = mergeCommits.get(url) ?? await deps.host()?.mergeCommit?.(url).catch(() => undefined);
+    const known = mergeCommits.get(url) ?? await deps.host()?.mergeCommit?.(url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
     if (known) mergeCommits.set(url, known);
     return known;
   }
@@ -1016,10 +1225,10 @@ export function createPlanner(deps: PlannerDeps) {
       }
       if (hm >= (times?.eveningAt ?? DEFAULT_TIMES.evening) && meta.lastEvening !== today) { writeLog(p, today); store.patchMeta(p, { lastEvening: today }); }
       if (hm >= (times?.morningAt ?? DEFAULT_TIMES.morning) && meta.lastMorning !== today) {
-        store.patchMeta(p, { lastMorning: today });
+        store.patchMeta(p, { lastMorning: today, lastMorningAt: now });
         // The day the project was switched on has had its morning.
-        const ran = auto.morning(p);
-        if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${ran ? `${ran}\n\n` : ""}${statusText(board([p]))}`);
+        const ran = auto.morning(p), healed = healer.morning(p, meta.lastMorningAt ?? now - 86_400_000);
+        if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${ran ? `${ran}\n\n` : ""}${healed ? `${healed}\n\n` : ""}${statusText(board([p]))}`);
       }
     }
   }
@@ -1122,15 +1331,16 @@ export function createPlanner(deps: PlannerDeps) {
     drain();
     guide();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchCompactFailed(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); watchSize(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
-    // Before the notices: what it decides is not asked of the operator.
+    // Before the notices: what they decide is not asked of the operator. A healer takes a free place before a goal's card.
+    healer.tick();
     auto.tick();
     if (!patrolOn(deps.config())) for (const p of projects()) internal.patrolOff(p);
     patrol.tick();
     announce(now);
     // Not on the tab of the task done last: that one closes in a moment and takes the notice with it.
-    for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
+    for (const p of projects()) for (const { goal, task, followUps } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?${followUps ? ` ${staysOpen(followUps, task.project)}.` : ""}`);
     for (const p of projects()) for (const { goal, phase, project } of internal.phasesReady(p)) {
       if (auto.startsItself(project, goal)) continue;
       const says = `Goal "${goal.text}" [${goal.id}]: phase ${phase.n} can start: ${phase.cards.filter((c) => c.startable).map((c) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${c.title}"`).join(", ")}.`;
@@ -1229,7 +1439,11 @@ export function createPlanner(deps: PlannerDeps) {
       if (!t) throw new Error(`no task '${id}' in ${String(project)}`);
       const tells = engine.tells(t);
       const parent = parentOf(t);
-      return { task: t, brief: taskBrief(t, { local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
+      // The same facts as `checkWork`, so that the brief asks for what the gate will.
+      let prText = !t.checksGoal;
+      try { const w = loadWorkflow(deps.docsRoot, t.project); prText &&= !!w?.pre?.length || !!w?.steps.length; } catch { /* harmless: the gate wants the text then too */ }
+      const alone = (t.setup?.as ?? t.holder?.role) !== "captain" && !(parent && !hasEnded(parent));
+      return { task: t, brief: taskBrief(t, { ...(alone ? { alone: { prText } } : {}), local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
     },
     crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
       internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
@@ -1285,6 +1499,8 @@ export function createPlanner(deps: PlannerDeps) {
       const parent = its && !hasEnded(its) ? its : undefined;
       if (!captainPaneAllows(deps.crewTier(a.project), a.event)) return true;
       const reported = ["task.blocked", "task.done", "task.review", "task.failed"].includes(a.event.type);
+      // t86: it ended its turn because squadrant asked for that, and is told to go on in a moment.
+      if (!reported && t.trim?.asked) return true;
       if (parent) {
         const asks = a.event.type === "task.blocked" && !a.event.permission;
         const how = asks ? `\n\nAnswer it with crew_send if you can. If it is the operator's decision, or you are not sure, pass it up: planner_do with action {"type":"report.pass-up","id":"${t.id}","note":"what you would choose"}, and ask the operator in your tab.` : "";
@@ -1297,8 +1513,17 @@ export function createPlanner(deps: PlannerDeps) {
     },
     /** The daemon goes: nothing it runs for a task may go on without it. */
     stop(): void { leaving = true; for (const s of steps.values()) s.stop.abort(); auto.stop(); },
+    /** What a healer, a captain or the operator asks of the healing. */
+    heal: {
+      cause: (project: unknown, by: unknown, a: Parameters<typeof healer.cause>[2]) => healer.cause(need(project), parseActor(by), a),
+      same: (project: unknown, by: unknown, a: Parameters<typeof healer.same>[2]) => healer.same(sourceProject() ?? need(project), parseActor(by), a),
+      next: (by: unknown, fault: string) => healer.healNext(parseActor(by), fault),
+      tell: (project: unknown, by: unknown, text: string) => healer.tell(need(project), parseActor(by), text),
+    },
     /** What Patrol's run reads here, and hands back to be checked and repaired. */
     patrolFacts: () => patrol.facts(),
+    /** Cards with a step before review or of Done that runs now: a restart of the daemon would cut it off. */
+    runningSteps: (): string[] => [...steps.keys()],
     patrolFindings: (reported: Parameters<typeof patrol.found>[0], looked?: Parameters<typeof patrol.found>[1]) => patrol.found(reported, looked),
     boot(): void {
       for (const p of projects()) {

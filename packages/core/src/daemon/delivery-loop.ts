@@ -11,7 +11,7 @@ import { captainPaneAllows, isAddressedTurnEnd, isInformational, InformationalDi
 import { crewTag } from "./reduce.js";
 import { STALE_THRESHOLD_MS } from "./interactive-probe.js";
 import { coalesceBacklog } from "./backlog-coalesce.js";
-import { deriveCaptainState } from "../liveness.js";
+import { deriveCaptainState } from "@squadrant/patrol";
 import { deliverToCaptain } from "../captain-channel.js";
 import { frameEntry } from "../squadrant-message.js";
 import { readCaptainAddress, writeCaptainAddress, type CaptainAddress } from "../captain-record.js";
@@ -56,12 +56,11 @@ interface Hold {
 
 // Must-deliver event kinds that bypass the stale-skip path (#474 D1).
 // Includes terminal transitions (done/failed/cancelled), task.blocked, task.timeout (a silent
-// reaper cancel must always reach the captain, #1112), task.overtime (D11's replacement for
-// cancelling a live crew, #1112), AND task.review:
+// reaper cancel must always reach the captain, #1112), AND task.review:
 // a dropped task.blocked leaves the captain waiting forever on a crew question, and a
 // dropped task.review leaves the crew waiting forever on the captain's diff review (#1073).
 // Coalescing (#890) still skips a review superseded by a later review/terminal event.
-const TERMINAL_KINDS = new Set(["task.done", "task.failed", "task.cancelled", "task.blocked", "task.review", "task.timeout", "task.overtime"]);
+const TERMINAL_KINDS = new Set(["task.done", "task.failed", "task.cancelled", "task.blocked", "task.review", "task.timeout"]);
 
 // #714: the DELIVERY STUCK alert must name the reason that actually fired —
 // a binary modal-vs-everything-else text sent the operator hunting for a draft
@@ -230,7 +229,7 @@ function logEntry(log: ((msg: string) => void) | undefined, project: string, e: 
 export async function runLivenessTick(deps: LivenessTickDeps): Promise<void> {
   const now = deps.now();
   let records: RuntimeLivenessRecord[] = [];
-  try { records = await deps.liveness(); } catch { return; } // runtime unreachable → leave registry as-is
+  try { records = await deps.liveness(); } catch { /* harmless: the runtime is not reached; what is known stays as it is */ return; }
   const seen = new Set<string>();
 
   // #565: cmux's own store can degrade a session's launchCommand (observed live:
@@ -376,9 +375,8 @@ export function createDelivery(
     if (fresh && TERMINAL_STATES.has(fresh.state) && fresh.state !== args.record.state) {
       return;
     }
-    // #1017: same CrewTier model as Telegram. Informational events (plain idle,
-    // first stall, quiet) take no captain turn by default; under tier `all` they
-    // coalesce into one digest per crew. Actionable events flush that crew's
+    // #1017: same CrewTier model as Telegram. Informational events (plain idle)
+    // take no captain turn by default; under tier `all` they coalesce into one digest per crew. Actionable events flush that crew's
     // pending digest first (order preserved) and are delivered unchanged.
     const tier = captainCrewTier(args.project);
     if (!captainPaneAllows(tier, args.event)) return;
@@ -470,7 +468,7 @@ export function createDelivery(
   // correct, SAFE behaviour — but safe-and-silent is #560's disease. Track
   // which projects we've already alerted on for the CURRENT stall episode so
   // the alert fires exactly once per episode (edge-triggered, mirrors the
-  // #354 quietNotifiedAt / #492 anti-flood pattern), not once per poll. Clears
+  // #492 anti-flood pattern), not once per poll. Clears
   // when stats().stuck drops back to false, re-arming for a later episode.
   const stuckNotified = new Set<string>();
   // Captured once at delivery-loop setup. Entries older than
@@ -504,11 +502,11 @@ export function createDelivery(
     const host = ctx.captainRestartHost;
     let sock: string | undefined;
     // The command workspace is no captain (its name is no socket filename): nothing to gate there.
-    try { sock = project === cfg.commandName ? undefined : host?.captainSocket(project); } catch { sock = undefined; }
+    try { sock = project === cfg.commandName ? undefined : host?.captainSocket(project); } catch { /* harmless: without its socket it counts as started */ sock = undefined; }
     if (host && sock && await host.socketLive(sock)) {
       const g = await readGeneration(stateRoot, project);
       let born: number | undefined;
-      try { born = statSync(sock).birthtimeMs; } catch { /* unreadable: treat the socket as established */ }
+      try { born = statSync(sock).birthtimeMs; } catch { /* harmless: unreadable: treat the socket as established */ }
       const started = g ? (g.startedAt ?? Date.parse(g.since)) : undefined;
       if (!g || (born !== undefined && Number.isFinite(started) && born > started!)) {
         const since = sessionWaitSince.get(project) ?? now;
@@ -958,7 +956,7 @@ export function createDelivery(
         //  - telegramBridge.pushRaw: reaches a phone even when the operator
         //    isn't watching a terminal. Optional — only when Telegram is set up.
         // The daemon's own health snapshot (`deferral.stuck`) is also surfaced
-        // as `detail` on the captain's ComponentHealth row (see liveness.ts),
+        // as `detail` on the captain's ComponentHealth row (see health.ts in @squadrant/patrol),
         // so `squadrant doctor` / `squadrant status --detailed` show it too —
         // a third, pull-based, zero-configuration surface.
         const stats = d.stats();

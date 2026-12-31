@@ -10,7 +10,7 @@ import { Fail, sleep } from "../../../tools/live-check/browser.mjs";
 export const title = "Documents page";
 export const WIDE = "1440-light";
 export const VARIANTS = [WIDE, "1440-dark", "390-light", "390-dark"];
-export const AREAS = [["you", "For you"], ["general", "General"], ["list", "List"], ["drawer", "Drawer"], ["sort", "Sort and add"], ["safety", "Safety"], ["shape", "Shape"], ["pairs", "Prototype pairs"]];
+export const AREAS = [["you", "For you"], ["general", "General"], ["list", "List"], ["drawer", "Drawer"], ["sort", "Sort and add"], ["settings", "Settings"], ["safety", "Safety"], ["shape", "Shape"], ["pairs", "Prototype pairs"]];
 
 // ---------------------------------------------------------------- the made-up world
 
@@ -228,6 +228,7 @@ async function openDoc(tab, world, name) {
   await tab.waitFor("document.querySelector('#drawer.open') !== null", "the drawer to open");
   await tab.settle();
 }
+const settings = (tab) => tab.click('#views [data-v="settings"]');
 const view = (tab, v) => tab.click(`#main [data-v="${v}"], #main [data-view="${v}"]`);
 const search = async (tab, words) => {
   await tab.click("#main .search input");
@@ -459,7 +460,8 @@ export const CHECKS = [
     } },
   { id: "add-kind", area: "sort", title: "A new kind takes the documents that waited for it", mutates: true,
     async run({ tab, world, snap }) {
-      await tab.click("#ak");
+      await settings(tab);
+      await tab.click("#main [data-nk]");
       await tab.click("#kn");
       await tab.type("dataset");
       await tab.click("#kd");
@@ -480,6 +482,50 @@ export const CHECKS = [
       await tab.click("#lf .btn.primary");
       await saved(() => world.items().some((i) => i.location === "https://example.invalid/from-the-page" && i.project === "gamma"), true, "the link in the catalog", "#lf");
       return "Link saved under gamma.";
+    } },
+
+  { id: "settings-view", area: "settings", title: "Settings lists every kind with its documents, and the rest to read",
+    async run({ tab, world, snap }) {
+      await settings(tab);
+      const kinds = Object.keys(world.cat.loadKinds().kinds);
+      const shown = await tab.eval("Object.fromEntries([...document.querySelectorAll('#main .kr')].map((r) => [r.querySelector('.kbg').textContent, r.querySelector('.n').firstChild.textContent]))");
+      same(Object.keys(shown).sort(), kinds.sort(), "a row for each kind", "#main .kr");
+      const live = (k) => world.items().filter((i) => i.kind === k && i.status !== "deleted").length.toLocaleString("en-GB");
+      same(kinds.map((k) => shown[k]), kinds.map(live), "the document counts", "#main .kr .n");
+      for (const fold of ["rules", "features", "roots"]) ok(await exists(tab, `#main [data-fold="${fold}"]`), `the "${fold}" part`, "not there", "#main .set");
+      ok(await tab.eval("document.getElementById('needs').hidden"), "the document figures hidden", "shown", "#needs");
+      await snap();
+      return `${kinds.length} kinds with their counts; rules, features and folders to read.`;
+    } },
+  { id: "settings-edit-kind", area: "settings", title: "Editing a kind rewrites its line in kinds.yaml", mutates: true,
+    async run({ tab, world, snap }) {
+      await settings(tab);
+      await tab.click('#main [data-ek="spec"] .pen');
+      await tab.click("#kd");
+      await tab.eval("document.getElementById('kd').select()");
+      await tab.type("Designs agreed before the work");
+      await snap();
+      await tab.click("#kf .btn.primary");
+      await saved(() => world.cat.loadKinds().kinds.spec.describe, "Designs agreed before the work", "the saved description", "#kf");
+      return "New description saved.";
+    } },
+  { id: "settings-group", area: "settings", title: "A group can be added and removed while it is empty", mutates: true,
+    async run({ tab, world }) {
+      await settings(tab);
+      const labels = () => Object.values(world.cat.loadKinds().groups).map((g) => g.label);
+      const before = labels();
+      await tab.click("#main [data-ng]");
+      await tab.click("#gn");
+      await tab.type("From customers");
+      await tab.click("#gf .btn.primary");
+      await saved(() => labels().includes("From customers"), true, "the new group in kinds.yaml", "#gf");
+      const id = Object.entries(world.cat.loadKinds().groups).find(([, g]) => g.label === "From customers")[0];
+      await tab.waitFor(`document.querySelector('#main [data-eg="${id}"]') !== null`, "the new group on the page");
+      await tab.settle();
+      await tab.click(`#main [data-eg="${id}"]`);
+      await tab.click("#grm");
+      await saved(labels, before, "the groups after Remove", "#grm");
+      return "Added, then removed.";
     } },
 
   { id: "shape-feature-filter", area: "shape", title: "Feature badge; project, feature and kind filter together", eyes: true,

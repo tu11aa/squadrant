@@ -7,10 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CHROME, Fail, GENERAL, sleep, startChrome } from "./browser.mjs";
-import { addTake, emptyData, folderBytes, readJson, saveRun, stats, TEMPLATE_MARK, writeLog, writePage } from "./report.mjs";
+import { addTake, emptyData, folderBytes, readJson, saveRun, stats, TEMPLATE_MARK, writePage } from "./report.mjs";
 import * as steps from "../../packages/workspace-catalog/live-check/documents.mjs";
 
-const TOOL_VERSION = "1";
+const TOOL_VERSION = "2";
 const TOOL = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(TOOL, "../..");
 const RUNS = path.join(TOOL, "runs.jsonl");
@@ -152,7 +152,6 @@ async function runCheck(ctx, check, takeId, out, general, counters) {
   const { world, tab, open, serve } = ctx;
   const started = Date.now();
   const result = { id: check.id, area: check.area, kind: "measured", title: check.title, ...(check.eyes ? { eyes: true } : {}) };
-  const steps_ = [];
   const snap = async (label) => {
     const name = `${label ?? check.id}-${takeId}`;
     for (const v of steps.VARIANTS) {
@@ -169,6 +168,7 @@ async function runCheck(ctx, check, takeId, out, general, counters) {
   for (let attempt = 1; ; attempt++) {
     try {
       if (check.mutates) world.reset();
+      tab.debug = { console: [], network: [] };
       if (!check.once) await open();
       result.text = await check.run({ tab, world, open, serve, snap: ctx.noShots ? async () => {} : snap });
       result.status = "pass";
@@ -191,10 +191,12 @@ async function runCheck(ctx, check, takeId, out, general, counters) {
   if (!check.once) {
     if (result.status === "fail") {
       if (!result.shot && !ctx.noShots) await snap(check.id).catch(() => {});
-      result.debug = { console: tab.log.map((l) => `! ${l.text}`), network: [], server: [], steps: [`run --only ${check.id}`, ...steps_] };
     }
     await sweep(tab, check.id, general);
   }
+  // The server runs in this process and keeps no log, so that one stays empty.
+  result.debug = { ...tab.debug, server: [], steps: [`node tools/live-check/run.mjs run --only ${check.id}`] };
+  tab.debug = { console: [], network: [] }; // what comes after belongs to no check
   if (check.mutates) world.reset();
   result.secs = (Date.now() - started) / 1000;
   return result;
@@ -400,14 +402,14 @@ async function run() {
   metrics.printed_chars = digest.length + 1;
   metrics.ended_at = new Date().toISOString();
   data.takes.at(-1).metrics = metrics;
-  const write = () => { writePage(out, TEMPLATE, data); writeLog(out, data); };
-  write();
+  writePage(out, TEMPLATE, data);
   phase("report");
   metrics.run_dir_bytes = folderBytes(out);
-  write();
+  const left = writePage(out, TEMPLATE, data);
   fs.writeFileSync(path.join(out, "metrics.json"), JSON.stringify(metrics, null, 1));
   saveRun(RUNS, metrics);
   console.log(digest);
+  if (left) console.log(`${left} pictures of older takes are not inside review.html, which would be too large for the board: they show only when it is opened from its folder. Start a new run folder.`);
   return n("fail") || !caught || !statuses.length ? 1 : 0;
 }
 
@@ -471,7 +473,6 @@ function note() {
   data.takes.at(-1).metrics = metrics;
   fs.writeFileSync(file, JSON.stringify(metrics, null, 1));
   writePage(out, TEMPLATE, data);
-  writeLog(out, data);
   saveRun(RUNS, metrics);
   console.log(`noted ${set.join(", ")} on ${metrics.run}/${metrics.take}`);
   return 0;

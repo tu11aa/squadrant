@@ -6,10 +6,10 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readFromCursor } from "@squadrant/core";
 import {
-  writeExitMarker, readFromCursor, exitMarkerPath,
-  writeRunningMarker, readRunningMarker, runningMarkerPath,
-} from "@squadrant/core";
+  writeExitMarker, exitMarkerPath, writeRunningMarker, readRunningMarker, runningMarkerPath,
+} from "@squadrant/patrol";
 import { startSquadrantd } from "../squadrantd.js";
 
 /** A marker written by a PRIOR daemon session already implies its stateRoot

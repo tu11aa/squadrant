@@ -4,7 +4,7 @@
 // and core-internal modules. The algorithm is IDENTICAL to the prior crew.ts
 // implementation — zero behavior change.
 
-import { reportFault } from "@squadrant/shared";
+import { reportDamaged, reportFault } from "@squadrant/shared";
 import { fallsBackToPane, describeOutcome } from "./control-channel.js";
 import type { ControlChannel, ControlChannelMode } from "./control-channel.js";
 
@@ -316,11 +316,11 @@ async function pollFirstTurnConfirmedAt(
 ): Promise<boolean> {
   let scrapeSettledAt: number | undefined;
   const markSettled = () => { scrapeSettledAt ??= Date.now(); };
-  scrapeSettled.then(markSettled, markSettled);
+  scrapeSettled.then(markSettled, /* harmless: both mean that the reading of the screen has ended */ markSettled);
   const hardDeadline = Date.now() + FIRST_TURN_HOOK_CONFIRM_MAX_MS;
   for (;;) {
     if (cancel.stopped) return false;
-    const rec = await getTaskRecord(project, id).catch(() => undefined);
+    const rec = await getTaskRecord(project, id).catch(() => /* harmless: asked again until the time is up */ undefined);
     if (rec?.firstTurnConfirmedAt) return true;
     const deadline = scrapeSettledAt !== undefined
       ? Math.min(hardDeadline, scrapeSettledAt + FIRST_TURN_HOOK_CONFIRM_GRACE_MS)
@@ -354,8 +354,8 @@ function firstTrueOrBothFalse(a: Promise<boolean>, b: Promise<boolean>, deadline
       settledFalseCount++;
       if (settledFalseCount === 2) finish(false);
     };
-    a.then(onSettle, () => onSettle(false));
-    b.then(onSettle, () => onSettle(false));
+    a.then(onSettle, () => /* harmless: a check that fails has not seen it */ onSettle(false));
+    b.then(onSettle, () => /* harmless: a check that fails has not seen it */ onSettle(false));
   });
 }
 
@@ -433,7 +433,7 @@ async function runCodexInteractiveSpawn(o: {
 async function failAgentNotStarted(deps: Pick<CrewSpawnDeps, "emitEvent">, project: string, id: string, name: string, agent: string): Promise<never> {
   const error = `agent '${agent}' did not start in the crew pane; first turn was not sent`;
   reportFault({ area: "crews", what: "a crew did not start: its agent never came up in the pane", project, task: id, first: true });
-  await deps.emitEvent?.(project, { type: "task.failed", id, error }).catch(() => {});
+  await deps.emitEvent?.(project, { type: "task.failed", id, error }).catch(() => { /* harmless: the failure itself is told above, and the caller throws it */ });
   throw new Error(`Crew '${name}': ${error}. Check that '${agent}' launches, then re-spawn.`);
 }
 
@@ -455,7 +455,8 @@ function crewResumeInfoPath(project: string, taskId: string): string {
 export function readCrewResumeInfo(project: string, taskId: string): CrewResumeInfo | undefined {
   try {
     return JSON.parse(fs.readFileSync(crewResumeInfoPath(project, taskId), "utf-8")) as CrewResumeInfo;
-  } catch {
+  } catch (e) {
+    reportDamaged("crews", crewResumeInfoPath(project, taskId), e, { project });
     return undefined;
   }
 }
@@ -573,7 +574,8 @@ async function launchClaudeCrewPane(o: ClaudeCrewLaunch): Promise<{ pane: PaneRe
   try {
     deps.writeSettingsLocal(o.cwd);
     hooksInstalled = true;
-  } catch {
+  } catch (error) {
+    reportFault({ area: "hooks", what: "the hooks of a crew could not be written, so it does not report by itself", error, project: o.project, first: true });
     // Hook file write failed — scrape confirmation remains as fallback.
   }
   const cliCommand = o.agent.buildCommand({
@@ -849,7 +851,7 @@ async function spawnCrew(
       // firstTurnConfirmedAt, and the daemon's #466 self-heal resends init.md if
       // that never lands.
       sendPromise = (deps.watchClaudeBoot
-        ? deps.watchClaudeBoot({ pane, messagingSocketPath }).catch(() => ({ booted: false }))
+        ? deps.watchClaudeBoot({ pane, messagingSocketPath }).catch(() => /* harmless: not booted is the answer, and the next way is tried */ ({ booted: false }))
         : Promise.resolve({ booted: true })
       ).then((b: { booted: boolean; agentNotStarted?: boolean }) => ({ delivered: b.booted, agentNotStarted: b.agentNotStarted }));
     } else {
@@ -860,11 +862,11 @@ async function spawnCrew(
       // single-line flattening). Only a `fallback` result reaches the pane path.
       const peerBrief = frameFirstTurn(`${firstTurnTask}\n\n${buildCompletionProtocol(rec.id, input.project, "claude")}`, { project: input.project, taskId: rec.id });
       const peerResult = deps.sendFirstTurnPeer
-        ? await deps.sendFirstTurnPeer({ pane, taskId: rec.id, project: input.project, messagingSocketPath, message: peerBrief }).catch((): PeerFirstTurnResult => ({ kind: "fallback" }))
+        ? await deps.sendFirstTurnPeer({ pane, taskId: rec.id, project: input.project, messagingSocketPath, message: peerBrief }).catch((): PeerFirstTurnResult => /* harmless: the next way is tried */ ({ kind: "fallback" }))
         : ({ kind: "fallback" } as PeerFirstTurnResult);
       // #1246: before the pane, try the in-session module with the same whole brief.
       const viaPlugin = peerResult.kind === "fallback" && deps.sendFirstTurnPlugin
-        ? await deps.sendFirstTurnPlugin({ taskId: rec.id, project: input.project, name, message: peerBrief }).catch(() => "typed-ok" as const)
+        ? await deps.sendFirstTurnPlugin({ taskId: rec.id, project: input.project, name, message: peerBrief }).catch(() => /* harmless: typed into the pane, as without the module */ "typed-ok" as const)
         : "typed-ok";
       if (viaPlugin === "unknown") {
         process.stderr.write(`(first turn for crew '${name}': the in-session module may have it, delivery unconfirmed — not pasting; the daemon resends it if it never lands)\n`);
@@ -878,7 +880,7 @@ async function spawnCrew(
         : Promise.resolve({ delivered: peerResult.kind === "delivered" });
     }
     let agentNotStarted = false;
-    const scrapeDelivered = sendPromise.then((r) => { agentNotStarted = !!r.agentNotStarted; return r.delivered; }).catch(() => false);
+    const scrapeDelivered = sendPromise.then((r) => { agentNotStarted = !!r.agentNotStarted; return r.delivered; }).catch(() => /* harmless: not delivered is the answer, and it is looked at below */ false);
     // #466/#745: surface non-delivery explicitly instead of silently returning
     // success — but when hooks are installed, the hook's daemon-side
     // confirmation is PRIMARY (see pollFirstTurnConfirmedAt above): the scrape
@@ -1108,7 +1110,7 @@ async function resumeCrew(
   fs.rmSync(task.messagingSocketPath, { force: true });
   // The record is open again by now: a launch that fails must not leave it looking so.
   const failed = async (e: unknown): Promise<never> => {
-    await deps.emitEvent(input.project, { type: "task.failed", id: task.id, error: `resume failed: ${(e as Error).message}` }).catch(() => {});
+    await deps.emitEvent(input.project, { type: "task.failed", id: task.id, error: `resume failed: ${(e as Error).message}` }).catch(() => { /* harmless: the failure itself is thrown below */ });
     throw e;
   };
   const { pane, title } = await launchClaudeCrewPane({
@@ -1121,7 +1123,7 @@ async function resumeCrew(
     ...(fs.existsSync(bDir) ? { addDirs: [bDir] } : {}),
   }).catch(failed);
   const boot = deps.watchClaudeBoot
-    ? await deps.watchClaudeBoot({ pane, messagingSocketPath: task.messagingSocketPath }).catch(() => ({ booted: false, agentNotStarted: false }))
+    ? await deps.watchClaudeBoot({ pane, messagingSocketPath: task.messagingSocketPath }).catch(() => /* harmless: not booted is the answer, and it is looked at below */ ({ booted: false, agentNotStarted: false }))
     : { booted: true };
   if (boot.agentNotStarted) await failAgentNotStarted(deps, input.project, task.id, name, "claude");
   if (!boot.booted) {
@@ -1457,7 +1459,7 @@ export async function runCrewClose(
       matches = (await deps.listTasks(project)).filter((t) => t.name === name);
     }
   } catch {
-    // Swallow daemon errors — a crew without a daemon must still close.
+    // harmless: swallow daemon errors — a crew without a daemon must still close.
   }
 
   let taskId: string | undefined;
@@ -1469,7 +1471,7 @@ export async function runCrewClose(
     // #513: a name can match more than one record (e.g. an orphaned record
     // left by a prior close that raced dispatch, followed by a same-name
     // respawn). Terminalize every non-terminal match so none linger to fire
-    // a phantom CREW STALLED/IDLE later. Reap/worktree cleanup below anchors
+    // a phantom stall/IDLE later. Reap/worktree cleanup below anchors
     // on the most-recently-dispatched match — the one the live pane belongs to.
     const primary = pickMostRecentTask(matches);
     taskId = primary.id;
@@ -1523,7 +1525,7 @@ export async function runCrewClose(
         }
       }
     } catch {
-      // Swallow daemon errors — a crew without a daemon must still close.
+      // harmless: swallow daemon errors — a crew without a daemon must still close.
     }
   }
 

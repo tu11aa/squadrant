@@ -7,7 +7,7 @@ function linkTarget(filePath: string): string {
   let current = filePath;
   for (let i = 0; i < 32; i++) {
     let link: string;
-    try { link = fs.readlinkSync(current); } catch { return current; }
+    try { link = fs.readlinkSync(current); } catch { /* harmless: no link, so this is the file itself */ return current; }
     current = path.resolve(path.dirname(current), link);
   }
   return current;

@@ -75,8 +75,8 @@ describe("installClaudeHooks — basic installation", () => {
     }
     // AskUserQuestion is a TOOL not an event — must never be a top-level hook key
     expect(result.hooks["AskUserQuestion"]).toBeUndefined();
-    // PreToolUse carries both the catch-all and the AskUserQuestion-specific entry
-    expect(result.hooks.PreToolUse).toHaveLength(2);
+    // PreToolUse: the calls we may refuse, a sign of life for the others (t104), and the AskUserQuestion entry
+    expect(result.hooks.PreToolUse.map((m: { hooks: { command: string }[] }) => m.hooks[0].command.split(" ").pop())).toEqual(["pre-tool-use", "tool-start", "ask-question"]);
   });
 
   it("each installed hook entry uses the correct sub-command alias", () => {
@@ -95,7 +95,6 @@ describe("installClaudeHooks — basic installation", () => {
       ["StopFailure", "stop-failure"],
       ["PreCompact", "pre-compact"],
       ["PostToolUse", "post-tool-use"],
-      ["PostToolUseFailure", "post-tool-failure"],
     ];
     for (const [ev, sub] of singleEntryExpectations) {
       const entry = result.hooks[ev][0];
@@ -116,7 +115,7 @@ describe("installClaudeHooks — basic installation", () => {
     expect(result.hooks.PostToolUse).toHaveLength(3);
     // #1268: the workspace's turn-end check is an entry of its own, so the lifecycle Stop command stays what it was
     expect(result.hooks.Stop.map((e: { hooks: { command: string }[] }) => e.hooks.map((h) => h.command))).toEqual([[`${HOOK_CMD} claude stop`], [`${HOOK_CMD} claude workspace-turn-end`]]);
-    // PreToolUse: catch-all (matcher "") and AskUserQuestion-specific (matcher "AskUserQuestion")
+    // PreToolUse: the calls a check may refuse, and AskUserQuestion-specific (matcher "AskUserQuestion")
     const hasCmd = (entries: unknown[], cmd: string): boolean =>
       entries.some(
         (e) =>
@@ -125,7 +124,8 @@ describe("installClaudeHooks — basic installation", () => {
             (h) => (h as Record<string, unknown>).command === cmd,
           ),
       );
-    expect(hasCmd(result.hooks.PreToolUse, `${HOOK_CMD} claude pre-tool-use`)).toBe(true);
+    expect(hasCmd(result.hooks.PreToolUse, `: some tools; ${HOOK_CMD} claude pre-tool-use`)).toBe(true);
+    expect(hasCmd(result.hooks.PostToolUseFailure, `: some tools; ${HOOK_CMD} claude post-tool-failure`)).toBe(true);
     expect(hasCmd(result.hooks.PreToolUse, `${HOOK_CMD} claude ask-question`)).toBe(true);
     // ask-question entry must carry the AskUserQuestion tool matcher
     const askEntry = (result.hooks.PreToolUse as unknown[]).find(

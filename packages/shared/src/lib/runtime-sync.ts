@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomicSync } from "./fs-atomic.js";
 
 /**
  * Copy `src` → `dest` only if `dest` is missing or its bytes differ. Content
@@ -110,6 +111,38 @@ function mirrorPluginSubset(src: string, dest: string, skills: string[], withHoo
 }
 
 /**
+ * The folder that goes first on PATH in squadrant's sessions: the files of `src` and a link to `_shim` for each tool.
+ * npm packs no links, so they are made here. Sessions run these files all the time, so each one is replaced in one
+ * step, and nothing that is right already is touched.
+ */
+function mirrorShims(src: string, dest: string, tools: readonly string[]): void {
+  fs.mkdirSync(dest, { recursive: true });
+  const files = fs.readdirSync(src);
+  for (const name of files) {
+    const to = path.join(dest, name), content = fs.readFileSync(path.join(src, name), "utf-8");
+    if (!fs.existsSync(to) || fs.readFileSync(to, "utf-8") !== content) writeFileAtomicSync(to, content, 0o755);
+  }
+  for (const tool of tools) {
+    const link = path.join(dest, tool), there = lstat(link);
+    if (there?.isSymbolicLink() && fs.readlinkSync(link) === "_shim") continue;
+    if (there) fs.rmSync(link, { recursive: true, force: true });
+    try {
+      fs.symlinkSync("_shim", link);
+    } catch (e) {
+      // Two squadrant commands at once: the other one made it.
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+  }
+  for (const name of fs.readdirSync(dest)) {
+    // A `.tmp` belongs to another squadrant command that is writing right now.
+    if (!files.includes(name) && !tools.includes(name) && !name.endsWith(".tmp")) fs.rmSync(path.join(dest, name), { recursive: true, force: true });
+  }
+}
+
+/** The tools that `shims/_shim` stands in front of. */
+export const SHIM_TOOLS = ["pnpm", "npm", "npx", "yarn", "vitest", "tsc"] as const;
+
+/**
  * A source-managed runtime dir. `name` is the dir under the runtime root;
  * `srcRel` is its source dir relative to the package root (note: the
  * runtime `templates/` is sourced from `templates/`).
@@ -123,7 +156,8 @@ export type ManagedTarget =
       match: RegExp;
       chmod?: number;
     }
-  | { name: string; srcRel: string; mode: "subset"; skills: string[]; hooks?: boolean };
+  | { name: string; srcRel: string; mode: "subset"; skills: string[]; hooks?: boolean }
+  | { name: string; srcRel: string; mode: "shims"; tools: readonly string[] };
 
 // Every skill a crew is told to use: by the crew templates (templates/crew.*.md),
 // by a daemon message that has the captain spawn a crew with a skill
@@ -131,7 +165,8 @@ export type ManagedTarget =
 // (knowledge-review hands extraction to knowledge-extract). takeover/handback
 // are the operator's in-pane verbs, and human-review-guide is one the operator
 // calls directly in any session; workspace is for every session that writes a
-// document. captain-ops, telegram, wiki-ops, etc. are
+// document; live-check is for a crew that checks a whole goal or reports to the
+// operator, and holds the page and helper it needs (t100). captain-ops, telegram, wiki-ops, etc. are
 // captain/command-only. runtime-sync.test.ts fails when a crew-facing source
 // names a skill missing here (#1002).
 export const CREW_SKILLS = [
@@ -143,6 +178,7 @@ export const CREW_SKILLS = [
   "knowledge-extract",
   "human-review-guide",
   "workspace",
+  "live-check",
 ];
 
 /** #1317: the skills that bring an ordinary Claude session into squadrant; the rest comes with the role. */
@@ -160,6 +196,7 @@ export const MANAGED_TARGETS: ManagedTarget[] = [
     mode: "flat",
     match: /\.(claude\.md|generic\.md|opencode\.md|CLAUDE\.md)$/,
   },
+  { name: "shims", srcRel: "shims", mode: "shims", tools: SHIM_TOOLS },
 ];
 
 export interface EnsureRuntimeSyncedOptions {
@@ -192,6 +229,8 @@ export function ensureRuntimeSynced(opts: EnsureRuntimeSyncedOptions): void {
         mirrorDir(srcDir, destDir);
       } else if (t.mode === "flat") {
         mirrorFlat(srcDir, destDir, t.match, t.chmod);
+      } else if (t.mode === "shims") {
+        mirrorShims(srcDir, destDir, t.tools);
       } else {
         mirrorPluginSubset(srcDir, destDir, t.skills, t.hooks);
       }

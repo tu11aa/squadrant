@@ -31,7 +31,7 @@ export function projectForPath(cwd: string, projects: Record<string, { path: str
   return matchProjectPath(safeRealpath(cwd), real);
 }
 
-const safeRealpath = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
+const safeRealpath = (p: string): string => { try { return realpathSync(p); } catch { /* harmless: a path that is not there is used as it is */ return p; } };
 
 function matchProjectPath(cwd: string, projects: Record<string, { path: string }>): string | null {
   const trim = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, "") : p);
@@ -83,6 +83,7 @@ export async function probeCaptainChannel(
   try {
     return await (opts.socketAccepts ?? socketAccepts)(captainSocketPath(project));
   } catch {
+    // harmless: no answer means that it does not listen
     return false;
   }
 }
@@ -101,7 +102,7 @@ async function httpReachable(
       const res = await fetchImpl(`http://127.0.0.1:${port}${path}`, { signal: ac.signal });
       if (res.ok) return true;
     } catch {
-      // transport failure — try the next route
+      // harmless: transport failure — try the next route
     } finally {
       clearTimeout(t);
     }
@@ -139,11 +140,11 @@ export async function isCaptainAlive(
     }>;
     const captain = health?.find((h) => h.kind === "captain" && h.project === project);
     // Captain rows only ever report "alive" | "stopped" | "unknown" (see
-    // liveness.ts projectHealth) — "stopped" means the workspace was closed
+    // projectHealth in @squadrant/patrol) — "stopped" means the workspace was closed
     // (down), so it must NOT count as alive on its own.
     if (captain?.state === "alive") return true;
   } catch {
-    // Daemon unreachable — fall through to the channel probe rather than
+    // harmless: daemon unreachable — fall through to the channel probe rather than
     // declaring the captain down.
   }
   // #799: a reachable control channel is ground truth that the captain is up,
@@ -152,6 +153,7 @@ export async function isCaptainAlive(
   try {
     return await channelAlive(project);
   } catch {
+    // harmless: no answer means that it does not run
     return false;
   }
 }

@@ -3,9 +3,14 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { patrolRoot } from "@squadrant/shared";
 
 export const PATROL_LABEL = "com.squadrant.patrol";
 export const PATROL_EVERY_SECONDS = 60;
+/** The copy that launchd runs, outside the installed package: a build that breaks Patrol does not break this one. It is a module by its name, as nothing beside it says so. */
+export const ownPatrolPath = (stateRoot: string): string => join(patrolRoot(stateRoot), "own", "patrol.mjs");
+/** In the bundle of every build that knows of the copy, and so is built to run without the packages beside it (tsup.config.ts). */
+export const RUNS_ALONE = "squadrant-patrol-runs-alone";
 
 export interface JobTarget {
   label: string;
@@ -45,9 +50,9 @@ export function renderPatrolPlist(j: JobTarget): string {
 }
 
 const isLoaded = (j: JobTarget): boolean => {
-  try { (j.launchctl ?? real)(["print", `${domain()}/${j.label}`]); return true; } catch { return false; }
+  try { (j.launchctl ?? real)(["print", `${domain()}/${j.label}`]); return true; } catch { /* harmless: launchctl answers with an error when the job is not loaded */ return false; }
 };
-const quietly = (j: JobTarget, args: string[]) => { try { (j.launchctl ?? real)(args); } catch { /* not loaded, or loaded already */ } };
+const quietly = (j: JobTarget, args: string[]) => { try { (j.launchctl ?? real)(args); } catch { /* harmless: not loaded, or loaded already */ } };
 
 /** What launchd has to read again: the label, the program and the log. */
 const loadedAs = (plist: string) => [/<key>Label<\/key><string>[^<]*<\/string>/, /<array>.*?<\/array>/s, /<key>StandardErrorPath<\/key><string>[^<]*<\/string>/].map((re) => re.exec(plist)?.[0]).join();

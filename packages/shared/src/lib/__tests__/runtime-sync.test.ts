@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { mirrorDir, mirrorFlat, ensureRuntimeSynced, linkEntrySkills, CREW_SKILLS, ENTRY_SKILLS } from "../runtime-sync.js";
+import { mirrorDir, mirrorFlat, ensureRuntimeSynced, linkEntrySkills, CREW_SKILLS, ENTRY_SKILLS, SHIM_TOOLS } from "../runtime-sync.js";
 
 let tmp: string;
 
@@ -151,7 +151,7 @@ describe("ensureRuntimeSynced", () => {
     write(path.join(sourceRoot, "plugin", "skills", "karpathy-principles", "SKILL.md"), "karpathy");
     write(path.join(sourceRoot, "plugin", "skills", "takeover", "SKILL.md"), "takeover content");
     write(path.join(sourceRoot, "plugin", "skills", "handback", "SKILL.md"), "handback content");
-    for (const skill of ["rules-ops", "knowledge-review", "knowledge-extract", "human-review-guide", "workspace"]) {
+    for (const skill of ["rules-ops", "knowledge-review", "knowledge-extract", "human-review-guide", "workspace", "live-check"]) {
       write(path.join(sourceRoot, "plugin", "skills", skill, "SKILL.md"), skill);
     }
     write(path.join(sourceRoot, "plugin", ".claude-plugin", "plugin.json"), '{"name":"squadrant"}');
@@ -397,5 +397,34 @@ describe("CREW_SKILLS covers every skill a crew is told to use", () => {
   it("finds the known crew-facing mentions (the regex still matches)", () => {
     const text = fs.readFileSync(path.join(repo, "packages/core/src/knowledge/schedule.ts"), "utf-8");
     expect([...text.matchAll(SKILL_RE)].map((m) => m[1] ?? m[2])).toContain("knowledge-review");
+  });
+});
+
+describe("the shims target (t103)", () => {
+  const sync = () => ensureRuntimeSynced({ sourceRoot: path.join(tmp, "pkg"), runtimeRoot: path.join(tmp, "run") });
+  const at = (name: string) => path.join(tmp, "run", "shims", name);
+
+  it("copies the files as executables and makes a link for each tool", () => {
+    write(path.join(tmp, "pkg", "shims", "_shim"), "one");
+    write(path.join(tmp, "pkg", "shims", "slot.mjs"), "two");
+    sync();
+    expect(fs.readdirSync(path.join(tmp, "run", "shims")).sort()).toEqual([...SHIM_TOOLS, "_shim", "slot.mjs"].sort());
+    expect(fs.statSync(at("_shim")).mode & 0o111).toBe(0o111);
+    for (const tool of SHIM_TOOLS) expect(fs.readlinkSync(at(tool))).toBe("_shim");
+  });
+
+  it("touches nothing that is right, repairs what is not, and takes away what does not belong", () => {
+    write(path.join(tmp, "pkg", "shims", "_shim"), "one");
+    sync();
+    const before = fs.lstatSync(at("pnpm")).ino, file = fs.statSync(at("_shim")).ino;
+    fs.rmSync(at("npm")); fs.writeFileSync(at("npm"), "not a link");
+    write(at("old"), "x");
+    sync();
+    expect([fs.lstatSync(at("pnpm")).ino, fs.statSync(at("_shim")).ino]).toEqual([before, file]);
+    expect(fs.readlinkSync(at("npm"))).toBe("_shim");
+    expect(fs.existsSync(at("old"))).toBe(false);
+    write(path.join(tmp, "pkg", "shims", "_shim"), "changed");
+    sync();
+    expect(fs.readFileSync(at("pnpm"), "utf-8")).toBe("changed");
   });
 });

@@ -252,6 +252,7 @@ var ACTS={
   copy:function(c){copyText(c.holder.sessionId,'Session id');},
   unlink:function(c){linkCard(c,null).then(function(){var d=document.querySelector('.drawer');if(d&&S.gop&&!d.contains(document.activeElement))d.focus({preventScroll:true});});},
   linkto:function(c){linkCard(c,goalAt(S.gop).id).then(function(){if(S.gadd!==null&&document.activeElement===document.body)focus('gq');});},
+  takein:function(c){linkCard(c,goalAt(S.gop).id);},
   copywt:function(c){copyText(c.worktree,'Worktree path');},
   // Each one starts programs in the daemon: more clicks on the card wait for the first.
   tab:function(c){var id='tab '+keyOf(c);if(running[id])return;running[id]=1;post('tab',{project:c.project,id:c.id}).then(function(r){delete running[id];toast(r.message,!r.ok);});},
@@ -268,6 +269,8 @@ var GACTS={
   undraft:function(g,k){delete S.gd[k];render();},
   plan:function(g){newCard({t:g.text,p:grp().projects.filter(function(p){return !V.off[p];})[0]||anyProject(),d:g.horizon==='day'?'today':g.horizon,h:'hard',s:true,goal:g.id,g:goalKey(g)});},
   del:function(g){doGoal({type:'goal.delete',id:g.id}).then(function(r){if(r.ok&&S.gop===goalKey(g))closeOne();});},
+  // One after the other: the first opens a new phase, the others join it.
+  takeall:function(g){openFollowUps(M,g).reduce(function(p,c){return p.then(function(){return linkCard(c,g.id);});},Promise.resolve());},
   start:function(g){doGoal({type:'goal.start',id:g.id});},
   carry:function(g){doGoal({type:'goal.carry',id:g.id});},
   letgo:function(g){doGoal({type:'goal.let-go',id:g.id});},
@@ -288,6 +291,7 @@ document.addEventListener('click',function(e){
   if(el=t.closest('[data-colf]')){V.colf[el.getAttribute('data-colf')]=el.getAttribute('data-w');S.menu=null;saveView();render();return;}
   if(t.closest('[data-dropped]')){V.dropped=!V.dropped;S.menu=null;saveView();render();return;}
   if(el=t.closest('[data-moveto]')){S.menu=null;render();move(M.by[el.getAttribute('data-id')],el.getAttribute('data-moveto'));return;}
+  if(el=t.closest('[data-openf]')){e.preventDefault();if(window.parent!==window&&window.parent.sqGo)window.parent.sqGo('panel:patrol',el.getAttribute('data-openf'));else toast('Patrol is the tab of that name in the dashboard.');return;}
   if(el=t.closest('[data-openg]')){openGoal(el.getAttribute('data-openg'),!!t.closest('.drawer'));return;}
   if(el=t.closest('[data-gact]')){var gk=el.getAttribute('data-g');GACTS[el.getAttribute('data-gact')](gk&&goalAt(gk),gk);return;}
   if(el=t.closest('[data-act]')){var c=el.getAttribute('data-id')&&M.by[el.getAttribute('data-id')];ACTS[el.getAttribute('data-act')](c,el);return;}
@@ -405,4 +409,6 @@ document.addEventListener('drop',function(e){var d=S.drag,t=e.target;if(!d||!t.c
   if(col&&columnOf(M,c,V)!==col.getAttribute('data-col'))move(c,col.getAttribute('data-col'));});
 
 take(JSON.parse(document.getElementById('data').textContent));render();readReport();
+// Another tab opens a card here by the address: #<project>/t<n>.
+var at0=globalThis.location&&location.hash||'';if(/^#[^/]+\/t\d+$/.test(at0))openCard(decodeURIComponent(at0.slice(1)));
 `;

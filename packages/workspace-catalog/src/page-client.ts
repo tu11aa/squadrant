@@ -2,6 +2,7 @@
 // The script reads its data from <script type="application/json" id="data"> (see page.ts).
 
 import { DRAWER_RESIZE_SCRIPT } from "@squadrant/shared";
+import { SETTINGS_SCRIPT } from "./page-settings.js";
 
 export const PAGE_STYLE = String.raw`
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans)}
@@ -122,7 +123,7 @@ code.cmd{font:12px var(--mono);background:var(--s2);border:1px solid var(--line)
 .tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);border-radius:8px;padding:5px 9px;font-size:12.5px;opacity:0;transition:opacity .1s;z-index:30}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:7px 14px;border-radius:9px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:40}
 .toast.on{opacity:1}
-.adds{display:flex;gap:8px}.head .recon{margin-left:auto}
+.head .recon{margin-left:auto}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn:disabled{opacity:.45;cursor:default}
 .link{border:0;background:none;color:var(--accent);padding:0}
 kbd{font:600 11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;background:var(--s2);color:var(--ink2)}
@@ -282,7 +283,7 @@ const STATUS=[["current","Current"],["superseded","Old version"],["expired","Exp
 const WHEN=[["any","Any time",()=>true],["1","Today",a=>a<1],["7","Last 7 days",a=>a<7],["30","Last 30 days",a=>a<30],["old","Older than 30 days",a=>a>=30]];
 const VIEWS=[["cards","Cards","plans"],["list","List","sort"],["tree","Tree","records"]],PAGE=120,VIEW_KEY="sq-documents-view";
 const remember=v=>{try{if(v===undefined)return localStorage.getItem(VIEW_KEY);localStorage.setItem(VIEW_KEY,v)}catch(e){return null}};
-const st={mode:"browse",projects:new Set(),kinds:new Set(),features:new Set(),off:new Set(),status:new Set(["current"]),when:"any",q:"",sort:"updated",view:"cards",open:new Set(G.slice(0,1)),dd:false,shown:PAGE,allF:false};
+const st={mode:"browse",projects:new Set(),kinds:new Set(),features:new Set(),off:new Set(),status:new Set(["current"]),when:"any",q:"",sort:"updated",view:"cards",open:new Set(G.slice(0,1)),folds:new Set(),dd:false,shown:PAGE,allF:false};
 if(VIEWS.some(v=>v[0]===remember()))st.view=remember();
 /** The panel's actions, when this page has them (page-actions.ts); null on the page written to disk. */
 let ACT=null;
@@ -292,10 +293,10 @@ function copy(text,said){const no=()=>toast("Could not copy; select the text ins
 /** Re-drawing a control loses keyboard focus; put it back on the same control. */
 function keepFocus(draw){const a=document.activeElement,k=a&&a.dataset&&a.dataset.f;draw();if(k){const e=[...$$("[data-f]")].find(x=>x.dataset.f===k);if(e&&e!==document.activeElement)e.focus()}}
 
-if(!ITEMS.length){
+function noItems(){
  $("#main").innerHTML='<div class="first"><h2>'+(D.catalog?"No documents yet":"No catalog yet")+'</h2><p>'+(D.catalog?"The last scan found nothing under your projects.":"Nothing has been scanned. This page creates nothing by itself.")+
- '</p><p>See what a scan would find: <code class="cmd">squadrant workspace scan --dry-run</code></p><p>Then fill the catalog: <code class="cmd">squadrant workspace reconcile</code></p></div>';
-}else $("#totals").textContent=plural(live.length,"document")+" in "+plural(new Set(live.map(i=>i.project)).size,"project")+", "+(fmt(total(live))||"0 B")+" on disk";
+ '</p><p>See what a scan would find: <code class="cmd">squadrant workspace scan --dry-run</code></p><p>Then fill the catalog: <code class="cmd">squadrant workspace reconcile</code></p></div>'}
+if(ITEMS.length)$("#totals").textContent=plural(live.length,"document")+" in "+plural(new Set(live.map(i=>i.project)).size,"project")+", "+(fmt(total(live))||"0 B")+" on disk";
 if(D.lastScan){const s=D.lastScan,parts=[["created","new"],["updated","changed"],["moved","moved"],["missing","missing"]].filter(p=>s[p[0]]).map(p=>s[p[0]]+" "+p[1]);
  $("#okic").innerHTML=ico("check",16);$("#recon").textContent="Checked "+ago(s.at).toLowerCase()+" at "+clock(s.at)+", "+(parts.join(", ")||"no changes")}
 $("#refresh").onclick=()=>location.reload();
@@ -336,7 +337,8 @@ function compute(){
  for(const i of ITEMS){
   i.in=null;
   if(!words.every(w=>i.hay.includes(w))){
-   i.in=i.inner.filter(n=>{const h=i.hay+"\n"+n.normalize("NFC").toLowerCase();return words.every(w=>h.includes(w))});
+   const hit=more=>{const h=i.hay+"\n"+more.normalize("NFC").toLowerCase();return words.every(w=>h.includes(w))};
+   i.in=[...new Set(i.inner.filter(hit).concat(i.folded.filter(f=>hit(f.file+"\n"+f.text)).map(f=>f.file)))];
    if(!i.in.length)continue}
   const ss=i.missing&&i.status!=="deleted"?["missing",i.status]:[i.status];
   const p=inProjects(i),k=!st.kinds.size||st.kinds.has(i.kind),s=ss.some(x=>st.status.has(x)),w=when(i.age),f=!st.features.size||i.features.some(x=>st.features.has(x));
@@ -513,7 +515,7 @@ function openItem(id){
  const doc=n=>'<li'+(hit.has(n)?' class="hit"':"")+'>'+(at(n)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(at(n))+'">'+esc(n)+'</a>':esc(n))+'</li>';
  const inside=!names.length?"":'<h3>Documents inside</h3><ul class="inside">'+names.slice(0,FEW).map(doc).join("")+'</ul>'+
   (names.length>FEW?'<ul class="inside" id="irest" hidden>'+names.slice(FEW).map(doc).join("")+'</ul><button class="link" id="iall" aria-expanded="false">Show all '+names.length+'</button>':"")+
-  (i.innerTotal>names.length?'<p class="lbl">The first '+names.length+' of '+i.innerTotal+' are listed.</p>':"");
+  (i.innerTotal>i.inner.length?'<p class="lbl">The first '+i.inner.length+' of '+i.innerTotal+' are listed.</p>':"");
  const proj=edit&&[...D.projects,...i.also].some(p=>p!==i.project)?'<button class="kindbtn" id="pb" aria-expanded="false" aria-controls="km" aria-label="Projects: '+esc(projectsOf(i).join(", "))+'. Change them">'+projBadges(i)+'<span class="chev"></span></button>':projBadges(i);
  d.style.setProperty("--c",color(i.g));d.dataset.id=i.id;
  d.innerHTML=drawerEdge(460)+'<div class="dtop"><h2'+(edit?' class="inplace" id="et" contenteditable="plaintext-only" role="textbox" aria-label="Title"':"")+'>'+esc(i.title)+'</h2><button class="iconbtn" id="dx" aria-label="Close" title="Close (Esc)">'+ico("close",18)+'</button></div>'+
@@ -556,19 +558,23 @@ document.addEventListener("click",e=>{const c=e.target.closest("code.cmd");if(c)
 const tip=$("#tip");
 document.addEventListener("mousemove",e=>{const t=e.target.closest&&e.target.closest("[data-tip]");if(!t){tip.style.opacity=0;return}tip.textContent=t.dataset.tip;tip.style.opacity=1;tip.style.left=Math.min(e.clientX+12,innerWidth-180)+"px";tip.style.top=(e.clientY+14)+"px"});
 
-function render(){closeItem();st.dd=false;keepFocus(needs);({browse,sort:sortView,del:delView,miss:missView})[st.mode]()}
+function render(){
+ closeItem();st.dd=false;
+ keepFocus(()=>{heads();needs()});
+ if(!ITEMS.length&&st.mode!=="settings")return noItems();
+ ({browse,sort:sortView,del:delView,miss:missView,settings:settingsView})[st.mode]()}
 
 `;
 
 const BOOT = String.raw`
-/** #sort, #del, #miss or #item/<id>: how Home links in. */
-function follow(){const h=location.hash.slice(1),sort=h==="sort"&&ACT;if(sort)st.mode="browse";else if(["sort","del","miss"].includes(h))st.mode=h;render();if(sort)ACT.openSort();if(h.startsWith("item/"))openItem(h.slice(5))}
+/** #sort, #del, #miss, #settings or #item/<id>: how Home links in. */
+function follow(){const h=location.hash.slice(1),sort=h==="sort"&&ACT;if(sort)st.mode="browse";else if(["sort","del","miss","settings"].includes(h))st.mode=h;render();if(sort)ACT.openSort();if(h.startsWith("item/"))openItem(h.slice(5))}
 const kept=ACT&&ACT.restore();
-if(ITEMS.length){addEventListener("hashchange",follow);follow()}
+if(D.catalog){addEventListener("hashchange",follow);follow()}else noItems();
 if(ACT)ACT.after(kept);
 })();
 `;
 
 /** The page's script; `actions` is inserted where the page is complete but has not rendered yet. */
-export const pageScript = (actions = "") => DRAWER_RESIZE_SCRIPT + BASE + actions + BOOT;
+export const pageScript = (actions = "") => DRAWER_RESIZE_SCRIPT + BASE + SETTINGS_SCRIPT + actions + BOOT;
 export const PAGE_SCRIPT = pageScript();

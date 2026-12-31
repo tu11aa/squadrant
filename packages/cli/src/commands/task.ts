@@ -108,7 +108,7 @@ verb(taskCommand, "tell <id> <text>", "A message to the card's live session, fro
 verb(taskCommand, "patrol", "Run Patrol now: hanging work is looked for and repaired", () => ({ type: "patrol.run" }));
 verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
 verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
-  ["--report <file>", "the full report"], ["--pr <url>", "the pull request"], ["--live-check <path>", "folder or report of the live check"], ["--live-check-skipped <reason>", "why there was none; the operator sees it"],
+  ["--report <file>", "the full report"], ["--pr <url>", "the pull request"], ["--live-check <path>", "folder of the live check, with its review.html (squadrant live-check page <folder>)"], ["--live-check-skipped <reason>", "why there was none; the operator sees it"],
   ["--pr-text <file>", "title (first line) and body for the pull request, when there is none yet"], ["--worktree <dir>", "where the work is, when this session runs elsewhere"],
 ]);
 verb(taskCommand, "step-done <id> <note>", "(captain, crew) The step of the Done workflow you were given is done", (a) => ({ type: "report.step-done", id: a[0], note: a[1] }));
@@ -236,14 +236,15 @@ verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (
   if (!g) throw new Error(`no goal '${a[0]}'`);
   return { type: "task.create", title: a[1] ?? g.text, text: `Plan this goal with the operator, then build it: ${g.text}`, difficulty: "hard", why: "a goal is planned first", start: true, goal: g.id, ticket: null };
 });
-goalCommand.command("list").description("Goals with their progress and their plan; --all adds the closed ones and every change").option(...PROJECT).option("--all", "with closed goals and history").option("--json", "as data")
+goalCommand.command("list").description("Goals with their progress, their plan and what their work left open; --all adds the closed ones and every change").option(...PROJECT).option("--all", "with closed goals and history").option("--json", "as data")
   .action(async (o: Opts) => {
     const b = await plannerBoard([plannerProject(s(o, "project"))]);
-    const goals = b.goals.filter((g) => o.all || g.state === "open");
+    const goals = b.goals.filter((g) => o.all || g.state === "open" || (g.state === "reached" && g.followUps));
     if (o.json) { console.log(JSON.stringify(goals, null, 2)); return; }
     for (const g of goals) {
       console.log(`${goalLine(g, b.today)} [${g.horizon}]${g.leftOver ? (g.allDone ? ": left over, or carry it over, or let it go" : ": left over, carry over or let go?") : g.state === "open" ? "" : `: ${g.state}`}`);
       for (const l of phaseLines(g, plannerProject(s(o, "project")))) console.log(`    ${l}`);
+      for (const f of g.followUps ?? []) console.log(`    follow-up ${f.project === plannerProject(s(o, "project")) ? "" : `${f.project}/`}${f.id} "${f.title}", ${f.says}`);
       if (o.all) for (const h of g.history) console.log(chalk.dim(`    ${dayOf(h.at)} ${h.text} (${h.by.role})`));
     }
     if (!goals.length) console.log("No open goals.");

@@ -63,7 +63,7 @@ export function parseRegistryDir(
     try {
       json = JSON.parse(readFile(name)) as Record<string, unknown>;
     } catch {
-      continue; // torn write, or the file vanished — both are normal
+      continue; // harmless: torn write, or the file vanished — both are normal
     }
     out.push({ ...(json as object), pid: parseInt(m[1], 10) } as ClaudeRegistryEntry);
   }
@@ -81,7 +81,7 @@ export function parseRegistryDir(
  *
  * Three guards, each of which manufactures a new class of false signal if omitted:
  *   1. `alive` (caller's kill(pid,0)) — a crashed session's status is frozen and
- *      looks fresh forever. This is today's phantom CREW STALLED, relocated.
+ *      looks fresh forever. This is today's phantom stall, relocated.
  *   2. `statusUpdatedAt` becomes `at`, so reduceLifecycle can reject a stale read.
  *   3. Absence ≠ idle. No status field ⇒ "unknown".
  */
@@ -129,6 +129,7 @@ export function readClaudeStatus(task: TaskRecord | undefined): ClaudeStatusInfo
   try {
     files = fs.readdirSync(CLAUDE_SESSIONS_DIR);
   } catch {
+    // harmless: no folder: no Claude session was ever started here
     return undefined;
   }
   const entries = parseRegistryDir(files, (name) => fs.readFileSync(join(CLAUDE_SESSIONS_DIR, name), "utf8"));
@@ -152,6 +153,7 @@ export function readClaudeStatusByCwd(cwd: string): ClaudeStatusInfo | undefined
   try {
     files = fs.readdirSync(CLAUDE_SESSIONS_DIR);
   } catch {
+    // harmless: no folder: no Claude session was ever started here
     return undefined;
   }
   const entries = parseRegistryDir(files, (name) => fs.readFileSync(join(CLAUDE_SESSIONS_DIR, name), "utf8"));
@@ -180,6 +182,7 @@ export function readClaudeStatusBySocketPath(socketPath: string): ClaudeStatusIn
   try {
     files = fs.readdirSync(CLAUDE_SESSIONS_DIR);
   } catch {
+    // harmless: no folder: no Claude session was ever started here
     return undefined;
   }
   const entries = parseRegistryDir(files, (name) => fs.readFileSync(join(CLAUDE_SESSIONS_DIR, name), "utf8"));
@@ -196,10 +199,10 @@ export interface MovedSession extends ClaudeStatusInfo {
 }
 
 const pidExists = (pid: number): boolean => {
-  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+  try { process.kill(pid, 0); return true; } catch (e) { /* harmless: an error is the answer: the process is gone */ return (e as NodeJS.ErrnoException).code === "EPERM"; }
 };
 const readRegistry = (): ClaudeRegistryEntry[] => {
-  try { return parseRegistryDir(fs.readdirSync(CLAUDE_SESSIONS_DIR), (n) => fs.readFileSync(join(CLAUDE_SESSIONS_DIR, n), "utf8")); } catch { return []; }
+  try { return parseRegistryDir(fs.readdirSync(CLAUDE_SESSIONS_DIR), (n) => fs.readFileSync(join(CLAUDE_SESSIONS_DIR, n), "utf8")); } catch { /* harmless: no folder: no Claude session was ever started here */ return []; }
 };
 
 /**

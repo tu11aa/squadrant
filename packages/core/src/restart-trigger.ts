@@ -34,5 +34,5 @@ export function logRestartTrigger(action: string, reason: string): void {
   try {
     mkdirSync(logsRoot(), { recursive: true });
     appendFileSync(daemonLogPath(), formatRestartTrigger(action, reason));
-  } catch { /* best-effort */ }
+  } catch { /* harmless: only a line in the log; the restart itself goes on */ }
 }

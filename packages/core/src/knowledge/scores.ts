@@ -3,7 +3,7 @@
 // Verdicts (verdicts.ts, per machine under the state dir) are read here, never touched.
 import fs from "node:fs";
 import path from "node:path";
-import { USER_KB, type KbDomain, type KbItem, type SquadrantConfig } from "@squadrant/shared";
+import { reportDamaged, USER_KB, type KbDomain, type KbItem, type SquadrantConfig } from "@squadrant/shared";
 import { auditReadCtx, defaultAuditDir, normalizeAuditRecord, outcomeSource, RATED_SOURCES } from "./audit.js";
 import type { AuditRecord } from "./fullpass.js";
 import { readVerdicts } from "./verdicts.js";
@@ -86,7 +86,7 @@ function parseLines(file: string): AuditRecord[] {
   const out: AuditRecord[] = [];
   for (const line of fs.readFileSync(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
-    try { out.push(JSON.parse(line) as AuditRecord); } catch { /* skip */ }
+    try { out.push(JSON.parse(line) as AuditRecord); } catch (e) { reportDamaged("knowledge", file, e, { torn: true }); }
   }
   return out;
 }
@@ -132,7 +132,7 @@ function readCompacted(kb: string, dir: string): Tally {
     try {
       const k = (JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as CompactedMonth).kbs[kb];
       if (k) mergeTally(t, k);
-    } catch { /* skip */ }
+    } catch (e) { reportDamaged("knowledge", path.join(dir, f), e); }
   }
   return t;
 }

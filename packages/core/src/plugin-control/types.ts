@@ -17,6 +17,8 @@ export interface PluginHello {
   taskId?: string;
   threadId?: string;
   side?: string;
+  /** SQUADRANT_PANE_KEY, by which the hooks of a session that is no crew find its tool mark (t104). */
+  paneKey?: string;
   sessionId?: string;
   claudeVersion?: string;
   verbs: string[];
@@ -56,7 +58,21 @@ export type PluginEvent =
   | { kind: "session"; status: "busy" | "waiting" | "idle"; waitingFor?: string }
   | { kind: "submit.dropped"; id: string; reason: string }
   | { kind: "thread.park"; threadId: string; agentId: string; decision: string }
-  | { kind: "thread.lost"; threadId: string; agentId: string; reason: string };
+  | { kind: "thread.lost"; threadId: string; agentId: string; reason: string }
+  /** Something in the module failed; the daemon tells Patrol. */
+  | { kind: "fault"; what: string; error?: { name: string; message: string; stack?: string } };
+
+/** Body of POST /v1/tool (t104): a tool call of the session. `broken`: a tool hook of the module failed, the hooks take over. */
+export type PluginToolSignal =
+  | { phase: "start" | "end"; tool: string; agentId?: string; sessionId?: string; failed?: boolean; /** When the call was made (ms). */ at?: number; cwd?: string; /** The end of a Read whose rules are asked for. */ file?: string }
+  | { phase: "broken" };
+
+/** Reply to POST /v1/tool. `context`: the project rules for the file that was read. */
+export interface PluginToolReply {
+  ok: boolean;
+  reason?: string;
+  context?: string;
+}
 
 /** Reply to POST /v1/event; `ok:false` is still HTTP 200. */
 export interface PluginEventReply {

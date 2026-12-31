@@ -25,6 +25,7 @@ export function hasClaudeSession(
     return fs.readdirSync(path.join(projectsRoot, cwd.replace(/[^a-zA-Z0-9]/g, "-")))
       .some((f) => f.endsWith(".jsonl"));
   } catch {
+    // harmless: no folder: Claude never ran in this directory
     return false;
   }
 }

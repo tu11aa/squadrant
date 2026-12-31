@@ -131,8 +131,15 @@ export interface GhApi {
 }
 
 async function gh(args: string[], cwd: string = process.cwd()): Promise<string> {
-  const { stdout } = await execFileP("gh", args, { cwd, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
-  return stdout;
+  try {
+    const { stdout } = await execFileP("gh", args, { cwd, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+    return stdout;
+  } catch (e) {
+    // Ended by our own limit: gh said nothing, so the reason goes where its own words would stand.
+    const err = e as Error & { killed?: boolean };
+    if (err.killed) err.message = err.message.replace("\n", "\noperation timed out after 30 s\n");
+    throw err;
+  }
 }
 
 type RateLimit = { resources: { graphql: { remaining: number; reset: number }; core: { remaining: number; reset: number } } };
@@ -208,7 +215,7 @@ export function createGithubSource(api: GhApi = realGh, log: (m: string) => void
           try {
             const reset = await api.rateLimitReset();
             if (reset) err.retryAfter = reset; // none: a secondary limit, retried next tick
-          } catch { /* retryAfter stays omitted */ }
+          } catch { /* harmless: retryAfter stays omitted */ }
         }
         return err;
       };
@@ -236,7 +243,7 @@ export function createGithubSource(api: GhApi = realGh, log: (m: string) => void
           const openNums = new Set(open.map((p) => String(p.number)));
           const finals: Record<string, PrFinal | undefined> = {};
           for (const num of Object.keys(old.prs)) {
-            if (!openNums.has(num)) finals[num] = await api.final(topic, Number(num)).catch(() => undefined);
+            if (!openNums.has(num)) finals[num] = await api.final(topic, Number(num)).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
           }
           const r = diffPrs(topic, old, open, finals, me);
           events.push(...r.events);

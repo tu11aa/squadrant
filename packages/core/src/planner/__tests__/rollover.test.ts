@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { SquadrantConfig } from "@squadrant/shared";
+import type { ContextBudget, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import type { PluginOffer, PluginResult, PluginRoute, PluginTarget } from "../../plugin-control/types.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
@@ -22,8 +22,10 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-roll-"))) {
     activity: {} as Record<string, SessionActivity["activity"]>,
     tokens: 200_000 as number | "unknown",
     offer: "done" as "done" | "rejected" | "failed" | "not-answering" | "off" | "hold",
+    at: undefined as number | undefined,
     reason: "", answering: true, resumeUp: true, resumeFails: "",
     finish: undefined as ((r: PluginResult) => void) | undefined,
+    background: false, turnOnDeliver: false, limits: { captainHard: 350_000, crewGate: 250_000, enabled: true },
     offered: [] as { target: PluginTarget; instructions?: string }[],
     logs: [] as string[],
   };
@@ -45,7 +47,11 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-roll-"))) {
       if (s.resumeFails) throw new Error(s.resumeFails);
       if (s.resumeUp) s.activity[taskPaneKey(p, t)] = "idle";
     },
-    deliver: async (_p, t, _from, text) => { s.calls.push(`deliver ${t}: ${text}`); },
+    deliver: async (p, t, _from, text) => {
+      s.calls.push(`deliver ${t}: ${text}`);
+      // As in life: the turn starts, and the delivery is confirmed only some seconds later.
+      if (s.turnOnDeliver) { s.activity[taskPaneKey(p, t)] = "busy"; s.at = s.now; s.now += 6000; }
+    },
     close: async (p, t) => { s.activity[taskPaneKey(p, t)] = "ended"; }, end: async () => "closed", pick: async () => {}, prState: async () => "open", prOf: async () => undefined,
     sessions: () => [], notice: async () => {}, options: async () => [], showTab: async () => {},
   };
@@ -53,7 +59,8 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-roll-"))) {
   const planner = createPlanner({
     stateRoot: join(root, "state"), docsRoot: join(root, "docs"), config: () => config, now: () => s.now, log: (l) => { s.logs.push(l); },
     crew: () => undefined,
-    activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.now } : undefined),
+    activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.at ?? s.now, ...(s.background ? { backgroundWork: true } : {}) } as SessionActivity : undefined),
+    budget: () => s.limits as ContextBudget,
     bind: () => {}, host: () => host, intoRole: () => {},
     toCommander: async () => {}, toOperator: (_p, _id, t) => { s.operator.push(t); }, morning: () => {},
     crewTier: () => "alert_only",
@@ -169,6 +176,7 @@ describe("the rollover after an accepted plan (#1320)", () => {
     await x.planned();
     x.s.offer = offer;
     x.s.reason = reason;
+    x.s.at = x.s.now; // idle since before the yes
     await x.yesInTab();
     await x.settle();
     expect(x.delivered()).toHaveLength(1);
@@ -215,7 +223,8 @@ describe("the rollover after an accepted plan (#1320)", () => {
     await expect(x.act({ type: "task.resume", id: "t1" })).rejects.toThrow(/compact/);
   });
 
-  it("a daemon stopped while it runs: the card says so and the message still goes out, once", async () => {
+  /** The daemon restarts while the compact runs; the session idles since before. */
+  const restarted = async () => {
     const a = setup();
     await a.planned();
     a.s.offer = "hold";
@@ -223,11 +232,40 @@ describe("the rollover after an accepted plan (#1320)", () => {
     const b = setup(a.s.root);
     b.s.now = a.s.now + 60_000;
     b.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    b.s.at = a.s.now;
     b.planner.boot();
+    return b;
+  };
+  const gone = (b: ReturnType<typeof setup>) => {
+    expect(b.task().op).toBeUndefined();
+    expect(b.task().facts).not.toContain("action-failed");
+    expect(b.planner.events("alpha", {}).some((e) => /failed: the daemon stopped/.test(e.text))).toBe(true);
+  };
+
+  it("a daemon stopped while it runs: the card says so and the message still goes out, once", async () => {
+    const b = await restarted();
     await b.settle();
     expect(b.task().op).toMatchObject({ what: "compact", failed: expect.stringContaining("daemon stopped") });
     expect(b.delivered()).toHaveLength(1);
     expect(b.delivered()[0]).not.toContain(COMPACTED);
+  });
+
+  it("the notice goes when the turn that the message started is running (t112)", async () => {
+    const b = await restarted();
+    b.s.turnOnDeliver = true;
+    await b.settle();
+    gone(b);
+  });
+
+  it("the notice goes when a turn that ran at the delivery has ended (t112)", async () => {
+    const b = await restarted();
+    b.s.activity[taskPaneKey("alpha", "t1")] = "busy";
+    await b.settle();
+    expect(b.task().op!.failed).toBeDefined();
+    b.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    b.s.at = b.s.now;
+    await b.tick();
+    gone(b);
   });
 
   it("a task dropped while it is compacted gets no build message", async () => {
@@ -302,5 +340,124 @@ describe("the rollover after an accepted plan (#1320)", () => {
     expect(taskBrief(x.task())).toContain("Start with the parser.");
     await x.act({ type: "report.plan-ready", id: "t1", note: "two steps" }, TAB);
     expect(x.task().plan!.handoff).toBeUndefined();
+  });
+});
+
+describe("a session that grows over its limit while it builds (t86)", () => {
+  const pane = taskPaneKey("alpha", "t1");
+  const ASK = "end your turn";
+  /** A captain that builds, in the middle of a turn, with this much context. */
+  const building = async (tokens: number) => {
+    const x = setup();
+    await x.planned();
+    x.s.tokens = 50_000;
+    await x.act({ type: "task.accept-plan", id: "t1" });
+    await x.settle();
+    x.s.calls.length = 0;
+    x.s.activity[pane] = "busy";
+    x.s.tokens = tokens;
+    return x;
+  };
+  /** Its turn ended just now. */
+  const turnOver = (x: ReturnType<typeof setup>) => { x.s.activity[pane] = "idle"; x.s.at = x.s.now + 1; };
+  const compacts = (x: ReturnType<typeof setup>) => x.s.calls.filter((c) => c === "compact").length;
+
+  it("is asked to end its turn, compacted when it did, and told to go on", async () => {
+    const x = await building(360_000);
+    await x.tick(31_000); await x.tick(11_000);
+    expect(x.delivered()).toEqual([expect.stringMatching(/360k tokens[^]*commit[^]*end your turn/)]);
+    await x.settle();
+    expect(compacts(x)).toBe(0); // its turn still runs
+    turnOver(x);
+    await x.tick(5_000); expect(compacts(x)).toBe(0);
+    x.s.tokens = 30_000;
+    await x.settle();
+    expect(compacts(x)).toBe(1);
+    expect(x.s.offered.at(-1)!.instructions).toMatch(/what is left, and the next step/);
+    expect(x.delivered().slice(1)).toEqual([expect.stringMatching(/Your context was compacted\. Go on with t1/)]);
+    expect(x.task().trim).toBeUndefined(); expect(x.task().nudge).toBeUndefined();
+  });
+  it("is compacted too when its turn was over before the delivery was confirmed", async () => {
+    const x = await building(360_000);
+    await x.tick(31_000); await x.tick(11_000);
+    x.s.activity[pane] = "idle"; x.s.at = x.s.now - 12_000;
+    await x.tick(30_000); expect(compacts(x)).toBe(0);
+    x.s.tokens = 30_000;
+    await x.tick(31_000); await x.settle();
+    expect(compacts(x)).toBe(1); expect(x.delivered().at(-1)).toMatch(/Go on with t1/);
+  });
+  it("a crew that ends its turn for this is no news for anybody", async () => {
+    const x = await building(260_000);
+    x.planner.holder("alpha", "t1", { role: "crew", name: "t1-big", side: "t1-big", crewTaskId: "c1", agent: "claude", sessionId: "s1", cwd: "/w/alpha/wt" });
+    x.s.activity["crew:c1"] = "busy";
+    const idle = () => x.planner.routeNotice({ project: "alpha", message: "CREW IDLE", record: { id: "c1", project: "alpha", name: "t1-big" } as TaskRecord, event: { type: "task.turn.completed", id: "c1", turnId: "1" } });
+    await x.tick(31_000); await x.tick(11_000);
+    expect(x.delivered().at(-1)).toContain(ASK); expect(x.task().trim!.asked).toBe(true);
+    expect(idle()).toBe(true); expect(x.s.operator.filter((l) => l.includes("CREW IDLE"))).toEqual([]);
+    x.planner.board(); x.s.activity["crew:c1"] = "idle"; x.s.at = x.s.now + 1; x.s.tokens = 30_000; await x.settle();
+    idle(); expect(x.s.operator.filter((l) => l.includes("CREW IDLE"))).toHaveLength(1);
+  });
+  it("under the limit, or with the budget switched off, nothing happens", async () => {
+    const x = await building(349_000);
+    await x.settle(); await x.settle();
+    expect(x.s.calls).toEqual([]);
+    x.s.tokens = 900_000; x.s.limits.enabled = false;
+    await x.settle(); await x.settle();
+    expect(x.s.calls).toEqual([]);
+  });
+  it("one that idles while something of its own runs is compacted without a word", async () => {
+    const x = await building(360_000);
+    x.s.background = true; turnOver(x);
+    x.s.now += 31_000; await x.tick();
+    expect(compacts(x)).toBe(1);
+    x.s.tokens = 30_000;
+    await x.settle();
+    expect(compacts(x)).toBe(1); expect(x.delivered()).toEqual([]);
+  });
+  it("after one that failed it goes on, and is asked again only 100k later", async () => {
+    const x = await building(360_000);
+    x.s.offer = "failed"; x.s.reason = "compaction was skipped";
+    await x.tick(31_000); await x.tick(11_000);
+    turnOver(x); await x.settle();
+    expect(x.delivered().at(-1)).toMatch(/did not run \(compaction was skipped\)[^]*Go on with t1/);
+    expect(x.task().op).toBeUndefined();
+    x.s.activity[pane] = "busy"; x.s.tokens = 450_000;
+    await x.settle(); await x.settle();
+    expect(x.delivered()).toHaveLength(2);
+    x.s.tokens = 465_000;
+    await x.settle();
+    expect(x.delivered()).toHaveLength(3);
+  });
+  it("not while a question is open or the operator is in the tab, and not when it reported something else instead", async () => {
+    const x = await building(360_000);
+    x.planner.prompted("alpha", { task: "t1", text: "also do this" });
+    await x.settle();
+    expect(x.s.calls).toEqual([]);
+    x.s.now += 10 * 60_000; await x.settle();
+    expect(x.delivered().filter((c) => c.includes(ASK))).toHaveLength(1);
+    await x.act({ type: "report.ask", id: "t1", question: "A or B?" }, TAB);
+    turnOver(x); await x.settle();
+    expect(compacts(x)).toBe(0); expect(x.task().trim).toBeUndefined();
+  });
+  it("one that reports a plan instead is done with it: asked for a report like any other, and not compacted by surprise after the yes", async () => {
+    const x = await building(360_000);
+    await x.tick(31_000); await x.tick(11_000);
+    expect(x.task().trim!.asked).toBe(true);
+    await x.act({ type: "report.plan-ready", id: "t1", note: "another way" }, TAB);
+    await x.tick(); expect(x.task().trim).toBeUndefined();
+    x.s.tokens = 50_000;
+    await x.act({ type: "task.accept-plan", id: "t1" });
+    turnOver(x); await x.settle(); await x.settle();
+    expect(compacts(x)).toBe(0);
+  });
+  it("one that got small by hand is measured from the start", async () => {
+    const x = await building(360_000);
+    x.s.offer = "failed"; x.s.reason = "no";
+    await x.tick(31_000); await x.tick(11_000); turnOver(x); await x.settle();
+    expect(x.task().trim).toEqual({ tokens: 360_000 });
+    x.s.tokens = 50_000; await x.tick(31_000); expect(x.task().trim).toBeUndefined();
+    x.s.activity[pane] = "busy"; x.s.tokens = 352_000; const n = x.delivered().length;
+    await x.settle(); await x.settle();
+    expect(x.delivered()).toHaveLength(n + 1);
   });
 });

@@ -36,15 +36,20 @@ const DEFAULT_CONFIRM_GRACE_MS = 10_000;
 /** Don't re-press Enter on a trust panel that is still repainting. */
 const TRUST_ANSWER_COOLDOWN_MS = 5_000;
 
+/** Claude Code 2.1.356 and later: the question alone on its line, with its own "Yes" below it. A question that
+ *  grants more ("... and your home folder?") does not match and is left to a person. */
+const TRUST_PANEL = /^\s*Trust this (folder|repository)\?\s*$[\s\S]*^\s*(?:❯\s*)?(?:\d\.\s*)?Yes, I trust this \1\s*$/m;
+
 /** The folder-trust panel: no registry entry exists while it is open. */
 export function screenShowsTrustPanel(screen: string): boolean {
-  return /do you trust the files in this folder|is this a project you created or one you trust|is this a project you trust/i.test(screen);
+  return TRUST_PANEL.test(screen) || /do you trust the files in this folder|is this a project you created or one you trust|is this a project you trust/i.test(screen);
 }
 
-/** Keys that accept the panel. Newer panels default the cursor to "No, exit" —
- *  a bare Enter would quit claude — so step to "Yes" first when ❯ is on "No". */
-export function trustPanelAcceptKeys(screen: string): string[] {
-  return /❯\s*(\d\.\s*)?No\b/.test(screen) ? ["Down", "Enter"] : ["Enter"];
+/** The next key that accepts the panel. Newer panels default the cursor to "No, exit" — a bare Enter would quit
+ *  claude — so it steps to "Yes" first. One key per look: claude draws the panel a second time about 150 ms after the
+ *  first, with the cursor back on "No", so Enter is pressed only once ❯ was seen to have left it. */
+export function trustPanelKey(screen: string): "Down" | "Enter" {
+  return /❯\s*(\d\.\s*)?No\b/.test(screen) ? "Down" : "Enter";
 }
 
 export type TrustWatchDeps = Pick<PeerFirstTurnDeps, "statusOf" | "readScreen" | "pressKey" | "sleep" | "now" | "readyTimeoutMs" | "pollMs">;
@@ -62,10 +67,11 @@ export async function waitPastTrustPanel(deps: TrustWatchDeps, ready: () => bool
     if (ready()) return true;
     if (deps.now() >= deadline) return false;
     if (!deps.statusOf() && deps.now() - lastTrustAnswer >= TRUST_ANSWER_COOLDOWN_MS) {
-      const screen = await deps.readScreen().catch(() => "");
+      const screen = await deps.readScreen().catch(() => /* harmless: an empty screen is looked at again */ "");
       if (screenShowsTrustPanel(screen)) {
-        lastTrustAnswer = deps.now();
-        for (const key of trustPanelAcceptKeys(screen)) await deps.pressKey(key).catch(() => {});
+        const key = trustPanelKey(screen);
+        if (key === "Enter") lastTrustAnswer = deps.now();
+        await deps.pressKey(key).catch(() => { /* harmless: the screen is looked at again, and the panel is still there */ });
       }
     }
     await deps.sleep(pollMs);
@@ -83,7 +89,7 @@ export async function deliverFirstTurnViaPeer(message: string, deps: PeerFirstTu
   // Accepted/queued/held without an observed turn: wait for the hook receipt.
   const confirmDeadline = deps.now() + (deps.confirmGraceMs ?? DEFAULT_CONFIRM_GRACE_MS);
   for (;;) {
-    if (await deps.isConfirmed().catch(() => false)) return { kind: "delivered" };
+    if (await deps.isConfirmed().catch(() => /* harmless: not known to be confirmed; the next way is tried */ false)) return { kind: "delivered" };
     if (deps.now() >= confirmDeadline) return { kind: "unconfirmed" };
     await deps.sleep(pollMs);
   }

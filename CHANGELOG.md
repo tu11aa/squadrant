@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-31
+
+Patrol now fixes faults and keeps a develop build current, hooks and reviews are much lighter and end by themselves, and heavy commands of all sessions wait for a test slot.
+
+**Upgrade:** run `squadrant update`, then restart the commander, captains, crews and other sessions that are already open. Test slots and the new hooks reach a session when it starts.
+
+**Changed behaviour:**
+
+- **Heavy commands wait.** Tests, builds, type checks and lint of squadrant's Claude sessions share 2 slots on the machine. After 90 seconds of waiting a command stops with exit code 75 without having run. Off: `defaults.heavy.mode: "off"`.
+- **The watchdog's alarms are gone** (`CREW STALLED`, `CREW QUIET`, `CREW OVERTIME`, `CREW BLOCKED REMINDER`). Patrol now tells of a crew that hangs, once. With Patrol off nobody does.
+- **A review no longer fails a card for minor findings.** After three tries a bug becomes a follow-up card and the work goes on; a blocker stops the card.
+- **A live check is finished only with a `review.html`** (`squadrant live-check page <folder>`). A bare log or a folder of pictures is refused.
+- **A develop build installed by npm updates itself** after each merge (`squadrant patrol set updates off`). A release never does.
+
+### Added
+
+- **Patrol heals:** each fault gets one card and one healer, which finds the cause and fixes it; only a safe fix is merged without you. This needs the squadrant repository as a project with the commander on; elsewhere faults are only listed (#1396).
+- **A develop build follows develop**, and a build that crashes is taken back (#1397).
+- **Every module reports its failures to Patrol**, and a new silent catch fails the tests (#1395).
+- **Test slots:** `squadrant slots`, a box in System > Live, and a priority per project (#1407).
+- **One `review.html` for every live check** (#1403).
+- **Settings view in the Documents tab** to add, change and remove kinds and groups (#1400).
+- **Follow-ups on a goal:** known open bugs show on the goal, and you leave them, move them in or drop them (#1427).
+
+### Changed
+
+- **The review loop ends by itself:** three levels of finding, tries for each finding, at most five reviews, and a compact between rounds (#1415).
+- **Light hooks:** every hook runs from one small file, and reading, searching or listing a file starts no squadrant process (#1411, #1412).
+- **The card's session is told** when the steps before review are green (#1402).
+- Heal and health moved into Patrol; the commands and their output are the same (#1398).
+
+### Fixed
+
+- Patrol lists what is broken or stuck, not a refusal the session solves (#1394).
+- Patrol no longer hides or misreports a fault: joined to a backlog card, a healer's card put back, the daily report's "Fix:" line, an outage of `gh`, a second document in a temp folder (#1399, #1419, #1421, #1408, #1417).
+- A Codex crew keeps its messages across a daemon restart: a waiting crew gets the next one, the daemon exits on SIGTERM with a crew tab connected, and a line typed before a restart can no longer answer a different question (#1418, #1426, #1428).
+- A crew in a folder that is not trusted yet gets its first message again (#1416).
+- A crew without a captain is no longer refused at its first done signal (#1410).
+- A dev daemon no longer writes into the real captain of a project with the same name (#1409).
+- A claude crew no longer reads as working after its turn ended (#1420).
+- A failed compact leaves the card once its session works again (#1422).
+- Only a crew that is at work holds an update back, not one that waits for review (#1401, #1418).
+- `workspace find` finds a file by its title inside a folder that is one document, and such a folder is listed once (#1423, #1425).
+- The Documents live check makes a new kind through Settings (#1424).
+
+### Known open bugs
+
+- When Codex's helper process dies under a running daemon, its crews take no input until the daemon restarts.
+- A folder of documents moved by hand (`mv`) into the home of a kind loses its files' titles. `workspace move` keeps them.
+- `squadrant crew send` to a Codex crew is refused ("no agent input box is visible"). Type in its tab instead.
+- A Codex crew's tab under a dev daemon runs the installed `squadrant` and talks to the daemon in use.
+
 ## [0.50.0] - 2026-12-29
 
 squadrant now collects its own faults and keeps the daemon running (Patrol), a card shows every ticket on it, and Automatic mode checks more before it moves on.

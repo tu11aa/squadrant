@@ -127,6 +127,8 @@ export const SHELL_JS = `
     document.querySelectorAll('.sh-tab').forEach(function(t){var g=t.getAttribute('data-go');t.classList.toggle('on',g===(kind==='system'?'system':target));});
     document.querySelector('.sh-main').scrollTop=0;
   }
+  /** A panel opens another one, at a place of it: a fault its card, a card its fault. */
+  window.sqGo=go;
   document.addEventListener('click',function(e){
     var t=e.target.closest?e.target:e.target.parentNode;
     var th=t.closest('[data-theme-set]');

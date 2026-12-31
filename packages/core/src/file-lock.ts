@@ -4,7 +4,7 @@ import { promises as fs } from "node:fs";
 const LOCK_STALE_MS = 10_000;
 
 const isStale = async (dir: string) => {
-  const st = await fs.stat(dir).catch(() => null);
+  const st = await fs.stat(dir).catch(() => /* harmless: it is gone already */ null);
   return !!st && Date.now() - st.mtimeMs > LOCK_STALE_MS;
 };
 
@@ -19,15 +19,15 @@ export async function withFileLock<T>(lock: string, fn: () => Promise<T>): Promi
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       if (await isStale(lock)) {
         const takeover = `${lock}.takeover`;
-        if (await fs.mkdir(takeover).then(() => true, () => false)) {
-          if (await isStale(lock)) await fs.rmdir(lock).catch(() => {});
-          await fs.rmdir(takeover).catch(() => {});
+        if (await fs.mkdir(takeover).then(() => true, () => /* harmless: somebody else takes it over */ false)) {
+          if (await isStale(lock)) await fs.rmdir(lock).catch(() => { /* harmless: somebody else removed it first */ });
+          await fs.rmdir(takeover).catch(() => { /* harmless: somebody else removed it first */ });
           continue;
         }
-        if (await isStale(takeover)) await fs.rmdir(takeover).catch(() => {});
+        if (await isStale(takeover)) await fs.rmdir(takeover).catch(() => { /* harmless: somebody else removed it first */ });
       }
       await new Promise((r) => setTimeout(r, 5));
     }
   }
-  try { return await fn(); } finally { await fs.rmdir(lock).catch(() => {}); }
+  try { return await fn(); } finally { await fs.rmdir(lock).catch(() => { /* harmless: a lock that stays is taken over when it is old */ }); }
 }

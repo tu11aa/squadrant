@@ -4,8 +4,8 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, openSync, writeSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { daemonLogPath, logsRoot, isolatedConfigDir, loadConfig, patrolOn, reportFault } from "@squadrant/shared";
-import { installPatrolJob, PATROL_LABEL, removePatrolJob } from "@squadrant/patrol";
+import { daemonLogPath, logsRoot, isolatedConfigDir, loadConfig, patrolOn, reportFault, stateRoot, writeFileAtomicSync } from "@squadrant/shared";
+import { installPatrolJob, ownPatrolPath, PATROL_LABEL, removePatrolJob, RUNS_ALONE } from "@squadrant/patrol";
 import { logRestartTrigger } from "./restart-trigger.js";
 
 export const LABEL = "com.squadrant.daemon";
@@ -163,7 +163,7 @@ export function resolveAgentBinDirs(): string[] {
       const resolved = out.trim();
       if (resolved) dirs.push(dirname(resolved));
     } catch {
-      // binary not found on this machine — skip
+      // harmless: binary not found on this machine — skip
     }
   }
   const seen = new Set<string>();
@@ -245,7 +245,7 @@ export function kickstartArgv(target: string, plistChanged: boolean): string[] {
  */
 export function isLinkedWorktreeEntry(entry: string): boolean {
   try { return statSync(join(dirname(entry), "..", ".git")).isFile(); }
-  catch { return false; }
+  catch { /* harmless: no such file: no linked worktree */ return false; }
 }
 
 // `npm i -g` deletes the old package dir before writing the new one; a registered entry that is
@@ -291,9 +291,9 @@ export function tryAcquireDaemonLock(): boolean {
         unlinkSync(lp);
       } else {
         try { process.kill(pid, 0); }
-        catch { unlinkSync(lp); } // ESRCH → process dead, steal the lock
+        catch { /* harmless: its process is gone, so the lock is taken over */ unlinkSync(lp); }
       }
-    } catch { /* read/parse/unlink error — fall through to O_EXCL attempt */ }
+    } catch { /* harmless: read/parse/unlink error — fall through to O_EXCL attempt */ }
   }
 
   // Atomic acquisition: O_EXCL guarantees only one process creates the file.
@@ -304,6 +304,7 @@ export function tryAcquireDaemonLock(): boolean {
       closeSync(fd);
       return true;
     } catch {
+      // harmless: somebody holds it; tried twenty times, then the answer is no
       if (i < 19) {
         // Synchronous sleep: gives the lock-holder time to finish and release.
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
@@ -315,7 +316,7 @@ export function tryAcquireDaemonLock(): boolean {
 
 /** Release the lock written by tryAcquireDaemonLock. */
 export function releaseDaemonLock(): void {
-  try { unlinkSync(daemonLockPath()); } catch { /* already cleaned up */ }
+  try { unlinkSync(daemonLockPath()); } catch { /* harmless: the lock is gone already */ }
 }
 
 interface DaemonDrift {
@@ -384,18 +385,33 @@ export function describeDrift(drift: Pick<DaemonDrift, "current" | "desired" | "
 }
 
 /**
- * Patrol's job goes where the daemon's goes: it runs the patrol.js beside the registered squadrantd.js, so a worktree
- * or a second install never takes it over. No daemon registered, or Patrol off: no job.
+ * What launchd runs as Patrol: its own copy. Only a missing one is made here, from the patrol.js beside the daemon;
+ * after that Patrol replaces it itself, once a new build has run well. A build that cannot run on its own is run in place.
+ */
+export function patrolScript(beside: string, root: string): string | undefined {
+  const own = ownPatrolPath(root);
+  if (existsSync(own)) return own;
+  if (!existsSync(beside)) return undefined;
+  const script = readFileSync(beside);
+  if (!script.includes(RUNS_ALONE)) return beside;
+  mkdirSync(dirname(own), { recursive: true });
+  writeFileAtomicSync(own, script.toString("utf-8"));
+  return own;
+}
+
+/**
+ * Patrol's job goes where the daemon's goes: its copy is made from the patrol.js beside the registered squadrantd.js, so
+ * a worktree or a second install never takes it over. No daemon registered, or Patrol off: no job.
  */
 export function syncPatrolJob(): void {
   if (process.platform !== "darwin" || isolatedConfigDir()) return;
   const dir = dirname(plistPath());
   let on = true;
-  try { on = patrolOn(loadConfig()); } catch { /* an unreadable config leaves it on */ }
+  try { on = patrolOn(loadConfig()); } catch { /* harmless: an unreadable config leaves it on */ }
   const daemon = existsSync(plistPath()) ? readFileSync(plistPath(), "utf-8") : "";
   const program = parseProgramArgs(daemon);
-  const script = program ? join(dirname(program.daemonEntry), "patrol.js") : "";
-  if (!on || !program || !existsSync(script)) return removePatrolJob({ dir, label: PATROL_LABEL });
+  const script = on && program ? patrolScript(join(dirname(program.daemonEntry), "patrol.js"), stateRoot()) : undefined;
+  if (!program || !script) return removePatrolJob({ dir, label: PATROL_LABEL });
   const path = /<key>PATH<\/key><string>([^<]*)<\/string>/.exec(daemon)?.[1];
   installPatrolJob({ dir, label: PATROL_LABEL, nodeBin: program.nodeBin, script, env: { PATH: xmlUnescape(path ?? "") }, log: join(logsRoot(), "patrol.log") });
 }
@@ -427,12 +443,12 @@ function reconcilePlistAndService(drift: DaemonDrift): void {
   if (drift.programChanged) {
     // unload the old instance so bootstrap picks up the new program args
     try { execFileSync("launchctl", ["bootout", drift.target], { stdio: "ignore" }); }
-    catch { /* not loaded */ }
+    catch { /* harmless: it was not loaded */ }
   }
 
   const uid = process.getuid?.() ?? 0;
   try { execFileSync("launchctl", ["bootstrap", `gui/${uid}`, drift.plistPath], { stdio: "ignore" }); }
-  catch { /* already bootstrapped */ }
+  catch { /* harmless: it was loaded already; the health check sees a daemon that does not come up */ }
 }
 
 /**
@@ -472,6 +488,7 @@ function printLoadedService(target: string): string {
   try {
     return execFileSync("launchctl", ["print", target], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
+    // harmless: an error is the answer: it is not loaded
     return "";
   }
 }
@@ -493,6 +510,7 @@ export function getDaemonPid(target: string): number | null {
     const m = out.match(/\bpid\s*=\s*(\d+)/);
     return m ? parseInt(m[1], 10) : null;
   } catch {
+    // harmless: an error is the answer: it is not loaded
     return null;
   }
 }
@@ -641,8 +659,9 @@ export function isReadOnlyCrewCommand(argv: readonly string[]): boolean {
  * `hooks` fires on every tool call of every session, captains included, so it is the same case as `gate`.
  *
  * #1268: `workspace` works on the document catalog only, and the daemon itself starts its daily reconcile.
+ * t100: `live-check` writes a page into the folder it is given, nothing else.
  */
-export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "hooks", "workspace", "patrol"]);
+export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "hooks", "workspace", "patrol", "live-check"]);
 
 /** Pure: is this process a Claude hook? Those skip every startup step (they run on every tool call). */
 export function isHookInvocation(argv: readonly string[]): boolean {
@@ -712,7 +731,7 @@ export function ensureDaemon(
           "broken right now, run `squadrant heal daemon` to fix it immediately.\n",
         );
       }
-    } catch { /* best-effort diagnostic only */ }
+    } catch { /* harmless: only a hint about another version */ }
     return;
   }
 

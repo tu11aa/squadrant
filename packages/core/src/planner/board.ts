@@ -10,6 +10,8 @@ import { titleFor } from "../crew-protocol.js";
 import { sideTitleFor } from "../side-session.js";
 import type { SessionActivity } from "../session-activity.js";
 import { dayOf, daysBetween } from "./days.js";
+import { whyNotAccept, whyNotDone } from "./fault-card.js";
+import { followUpOf, openFollowUps } from "./follow-ups.js";
 import { planInReview } from "./plan-review.js";
 import { ticketsOf } from "./tickets.js";
 import { phaseSays, toldLine } from "./told.js";
@@ -72,9 +74,10 @@ export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind ==
 /** A step that failed goes back to the task's session; after this many failures in a row the operator decides (t65). */
 export const FIX_TRIES = 3;
 const nth = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
-/** The step that stopped because its session has had its tries: which failure it is, and what the operator can say. */
+/** The step that stopped because its session has had its tries, or a review that a blocker stopped: why, and what the operator can say. */
 export function overLimit(t: Pick<PlannerTask, "finishing" | "fixing">): { failure: string; choices: string } | undefined {
   const s = t.finishing?.steps.find((x) => x.state === "failed");
+  if (s?.blockers) return { failure: `${s.blockers.join(", ")} ${s.blockers.length > 1 ? "are blockers" : "is a blocker"} that the work must not be merged with`, choices: `fix it, let ${s.blockers.length > 1 ? "these findings" : "this finding"} pass, or stop` };
   if (!s || !t.fixing || t.fixing.n <= FIX_TRIES) return undefined;
   return { failure: `${nth(t.fixing.n)} failure in a row`, choices: `fix it, ${s.review ? "let this finding pass" : "try the step again"}, or stop` };
 }
@@ -83,6 +86,9 @@ export function overLimit(t: Pick<PlannerTask, "finishing" | "fixing">): { failu
 const waitsWith = (t: PlannerTask): boolean => !!t.finished || !!t.finishing || (t.stage === "planning" && !!t.plan && !t.plan.acceptedAt);
 /** #1318: the operator gave its session more meanwhile: the card is at work, and what it waited with is kept until that turn is over. */
 export const moreWork = (t: PlannerTask): boolean => !!t.more && waitsWith(t);
+
+/** On a card of Patrol's own: why it waits for the operator and does not go on by itself. */
+const patrolSays = (t: PlannerTask, note: string, why: string | undefined): string => (t.fault && !t.fault.yours && why ? `${note.replace(/[.\s]+$/, "")}. Waits for you: ${why}` : note);
 
 /** Why the operator must act, or undefined. The operator never puts a task here; reports and facts do. */
 export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, itsParent?: PlannerTask): PlannerWaiting | undefined {
@@ -102,8 +108,8 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
   if (stuck && !more) return at("workflow", `${stuck.name}: ${stuck.reason ?? "failed"}`, stuck.at ?? t.updatedAt);
   // While Done is being carried out only a step that was given to the session can need its session, or the operator.
   if (t.finishing && !sessionStep(t) && !more) return undefined;
-  if (t.finished?.for === "operator" && !t.finishing && !more) return at("finished", t.unsure ? `${t.finished.note.replace(/\.+$/, "")}. Built on a reading${t.preLeft ? ", local only" : ""}. Unclear: ${t.unsure.why}. Reading: ${t.unsure.reading}` : t.finished.note, t.finished.at);
-  if (t.plan && !t.plan.acceptedAt && t.stage === "planning" && !more) return planInReview(t) ? undefined : at("plan", t.plan.note, t.plan.at);
+  if (t.finished?.for === "operator" && !t.finishing && !more) return at("finished", t.unsure ? `${t.finished.note.replace(/\.+$/, "")}. Built on a reading${t.preLeft ? ", local only" : ""}. Unclear: ${t.unsure.why}. Reading: ${t.unsure.reading}` : patrolSays(t, t.finished.note, whyNotDone(t)), t.finished.at);
+  if (t.plan && !t.plan.acceptedAt && t.stage === "planning" && !more) return planInReview(t) ? undefined : at("plan", patrolSays(t, t.plan.note, whyNotAccept(t)), t.plan.at);
   if (t.parked) return at("parked", t.parked.reason, t.parked.at);
   // A dialog in the tab. A question a crew asked its captain is not one.
   // The crew's record has the words of the dialog; the session's own status only says that there is one.
@@ -168,8 +174,8 @@ export function phasesOf(g: PlannerGoal, tasks: PlannerTask[]): PlannerPhase[] {
 export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day): PlannerGoalView {
   const linked = linkedTo(g, tasks);
   const daysLeft = daysBetween(today, g.deadline);
-  const phases = phasesOf(g, tasks);
-  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0, ...(phases.length ? { phases } : {}) };
+  const phases = phasesOf(g, tasks), followUps = openFollowUps(g, tasks);
+  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0, ...(phases.length ? { phases } : {}), ...(followUps.length ? { followUps } : {}) };
 }
 
 export function buildBoard(i: BoardInput): PlannerBoard {
@@ -204,10 +210,11 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     const due = t.sessionKept || (t.closing && (t.closing.failed || i.now - t.closing.at > CLOSING_MS));
     if (hasEnded(t) && due && !["none", "closed", "failed"].includes(light)) facts.push("session-open");
     const kids = i.tasks.filter((k) => k.project === t.project && k.parent === t.id && k.stage !== "dropped");
+    const left = followUpOf(t, i.tasks);
     const last = Math.max(f.activity?.at ?? 0, f.crew?.lastHeartbeat ?? 0);
     return {
       ...t, column: columnOf(t, waiting), light, facts,
-      ...(waiting ? { waiting } : {}), ...(goalId ? { goalId } : {}), ...(tells ? { tells } : {}),
+      ...(waiting ? { waiting } : {}), ...(goalId ? { goalId } : {}), ...(left ? { followUp: { of: left.of, ...(left.goal ? { goal: left.goal } : {}) } } : {}), ...(tells ? { tells } : {}),
       ...(kids.length ? { children: {
         total: kids.length, done: kids.filter((k) => k.stage === "done").length,
         finished: kids.filter((k) => k.stage !== "done" && k.finished).length, blocked: kids.filter((k) => k.question).length,

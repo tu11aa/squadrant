@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { writeFileAtomicSync, type PlannerEvent, type PlannerGoal, type PlannerReportRow, type PlannerRunReport, type PlannerRunRow, type PlannerRunView, type PlannerTask, type PlannerWaiting } from "@squadrant/shared";
 import { hasEnded, phaseOf } from "./board.js";
 import { dayOf } from "./days.js";
+import { countOpen, openFollowUps } from "./follow-ups.js";
 import { reviewOf } from "./plan-review.js";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -110,6 +111,7 @@ export function reportData(input: ReportInput): PlannerRunReport {
       const rest = open.filter((t) => !held.has(t) && !t.checksGoal);
       const live = liveOf(work, cards.filter((t) => t.checksGoal).at(-1), (t) => held.get(t)?.says), check = checkOf(goal, i);
       const { where, noPlanAt, saferSince, goAt } = goal.run ?? {};
+      const followUps = rebuilt ? [] : openFollowUps(goal, i.tasks);
       return {
         id: goal.id, text: goal.text, state: goal.state,
         ...(noPlanAt && !goAt ? { note: "No plan was made, so nothing of it was started." } : saferSince ? { note: "No go in time: it ran by the safer plan, one card at a time." } : {}),
@@ -135,8 +137,9 @@ export function reportData(input: ReportInput): PlannerRunReport {
         filed: i.events.flatMap((e) => {
           if (e.kind !== "task.created" || !own.some((s) => s.project === e.project && s.id === e.by.task)) return [];
           const t = i.tasks.find((c) => c.project === e.project && c.id === e.task);
-          return t && !t.parent ? [{ ...row(t), says: `filed by ${e.by.task}` }] : [];
+          return t && !t.parent && !followUps.some((f) => f.project === t.project && f.id === t.id) ? [{ ...row(t), says: `filed by ${e.by.task}` }] : [];
         }),
+        ...(followUps.length ? { followUps } : {}),
         ...(live ? { live: liveRow(live) } : {}),
         ...(where && where.at < until ? { where } : {}),
         ...(check ? { check } : {}),
@@ -165,8 +168,11 @@ export function sinceEnd(saved: PlannerRunReport, i: ReportInput, now = false): 
       const still = were.filter((x) => !doneNow(x)).map((x) => x.id);
       const live = checker && (checker.finished || (now && !hasEnded(checker))) ? liveOf([], checker, (t) => held.get(t)?.says) : !g.live?.id && more.length && (g.live || more.some((t) => t.finished?.check?.code)) ? { says: notMade(still) } : undefined;
       const where = goal?.run?.where, check = checkOf(goal, i);
+      // One that was done since is no news here; what was decided about the others is said only as of now.
+      const followUps = now && goal ? openFollowUps(goal, i.tasks) : g.followUps?.filter((x) => !doneNow(x));
+      const { followUps: _then, ...before } = g;
       return {
-        ...g, state: goal?.state ?? g.state,
+        ...before, ...(followUps?.length ? { followUps } : {}), state: goal?.state ?? g.state,
         done: [...g.done.map((x) => { const t = doneNow(x); return t ? doneRow(t, i.events) : x; }), ...more.map((t) => doneRow(t, i.events))],
         waits: now ? open.flatMap((t) => held.get(t) ?? []) : g.waits.filter((x) => !doneNow(x)),
         rest: now ? open.filter((t) => !held.get(t) && !t.checksGoal).map((t) => ({ ...row(t), says: left(t) })) : g.rest.filter((x) => !doneNow(x)),
@@ -179,13 +185,13 @@ export function sinceEnd(saved: PlannerRunReport, i: ReportInput, now = false): 
 
 /** t63: a run as one line of the list. */
 export function runRow({ run, goals }: PlannerRunReport): PlannerRunRow {
-  const shown = goals.flatMap((g): Partial<Row>[] => [...g.done, ...g.waits, ...g.rest, ...g.filed, ...g.decided, ...g.redone, ...g.unchecked, ...g.patrol, ...(g.live ? [g.live] : [])]);
+  const shown = goals.flatMap((g): Partial<Row>[] => [...g.done, ...g.waits, ...g.rest, ...(g.followUps ?? []), ...g.filed, ...g.decided, ...g.redone, ...g.unchecked, ...g.patrol, ...(g.live ? [g.live] : [])]);
   const cards = new Map(shown.flatMap(({ project, id, title }) => (project && id && title ? [[`${project}/${id}`, { project, id, title }] as const] : [])));
-  const n = (k: keyof PlannerRunRow["n"]) => goals.reduce((s, g) => s + g[k].length, 0);
+  const n = (k: keyof PlannerRunRow["n"]) => goals.reduce((s, g) => s + (g[k]?.length ?? 0), 0);
   return {
     run, goals: goals.map((g) => ({ id: g.id, text: g.text, state: g.state, ...(g.live?.id ? { live: true as const } : {}), ...(g.check?.verdict ? { check: g.check.verdict } : {}) })),
     cards: [...cards.values()],
-    n: { done: n("done"), decided: n("decided"), waits: n("waits"), rest: n("rest"), unchecked: n("unchecked"), redone: n("redone") },
+    n: { done: n("done"), decided: n("decided"), waits: n("waits"), rest: n("rest"), unchecked: n("unchecked"), redone: n("redone"), followUps: n("followUps") },
   };
 }
 
@@ -239,6 +245,7 @@ export function reportText({ run, at, goals, pauses }: PlannerRunReport): string
     out.push(...section("Failed and sent back", g.redone.map((x) => `${ref(x)}: ${sentBackSays(x.sentBack)}${x.what.map((w) => `\n  - ${w}`).join("")}`)));
     out.push(...section("Cards the sessions filed", g.filed.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Waiting for you", g.waits.map((x) => `${ref(x)}: ${stop(x.says)}${x.where ? ` Answer in ${x.where}` : ""}`)));
+    out.push(...section("Follow-ups, left open", (g.followUps ?? []).map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section(run.endedAt ? "Not started, or still at work" : "At work, or still to come", g.rest.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Not checked", g.unchecked.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Patrol", g.patrol.map((x) => `${ref(x)}: ${stop(x.says)}`)));
@@ -254,9 +261,10 @@ export function reportText({ run, at, goals, pauses }: PlannerRunReport): string
 export function reportShort({ run, goals }: PlannerRunReport, path: string): string {
   const n = (k: "done" | "decided") => goals.reduce((s, g) => s + g[k].length, 0);
   const waits = goals.flatMap((g) => g.waits.map((x) => `- ${x.project === run.project ? "" : `${x.project}/`}${x.id} "${x.title}": ${x.says.slice(0, 200)}`));
+  const left = goals.flatMap((g) => (g.followUps ?? []).map((x) => ({ ...x, goal: g.id })));
   return [
-    `Automatic mode, ${when(run.startedAt)} to ${run.endedAt ? clock(run.endedAt) : "now"}: ${n("done")} done, ${n("decided")} decided for you, ${waits.length} waiting for you.`,
-    ...waits, `Report: ${path}`,
+    `Automatic mode, ${when(run.startedAt)} to ${run.endedAt ? clock(run.endedAt) : "now"}: ${n("done")} done, ${n("decided")} decided for you, ${waits.length} waiting for you${left.length ? `, ${countOpen(left)}` : ""}.`,
+    ...waits, ...left.map((x) => `- follow-up of ${x.goal}: ${x.project === run.project ? "" : `${x.project}/`}${x.id} "${x.title}", ${x.says}`), `Report: ${path}`,
   ].join("\n");
 }
 

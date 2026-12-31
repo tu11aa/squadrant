@@ -61,7 +61,7 @@ function mergeHooks(
 
 function writeIfChanged(file: string, next: string, dryRun?: boolean): RulesHooksInstallResult {
   let prev: string | null = null;
-  try { prev = fs.readFileSync(file, "utf8"); } catch { /* new file */ }
+  try { prev = fs.readFileSync(file, "utf8"); } catch { /* harmless: there is no such file yet */ }
   const changed = prev !== next;
   if (changed && !dryRun) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -134,7 +134,7 @@ export function installOpencodeRulesHooks(opts: RulesHooksInstallOpts = {}): Rul
   const file = opts.target ?? path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opencode", "plugin", "squadrant-rules.js");
   try {
     if (!fs.readFileSync(file, "utf8").startsWith(OPENCODE_PLUGIN_MARKER)) return { path: file, changed: false, skipped: "foreign-file" };
-  } catch { /* absent: ours to create */ }
+  } catch { /* harmless: absent: ours to create */ }
   return writeIfChanged(file, opencodeRulesPlugin(opts.cli), opts.dryRun);
 }
 

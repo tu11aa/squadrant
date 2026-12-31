@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Patrol's job follows the daemon's; its own launchctl calls are tested in @squadrant/patrol.
-vi.mock("@squadrant/patrol", () => ({ installPatrolJob: vi.fn(), removePatrolJob: vi.fn(), PATROL_LABEL: "com.squadrant.patrol" }));
+vi.mock("@squadrant/patrol", () => ({ installPatrolJob: vi.fn(), removePatrolJob: vi.fn(), PATROL_LABEL: "com.squadrant.patrol", RUNS_ALONE: "x", ownPatrolPath: () => "/nowhere/patrol.mjs" }));
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),

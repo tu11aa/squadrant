@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ArchivedHandoff } from "./handoff-facts.js";
+import { reportDamaged } from "@squadrant/shared";
 
 /** The newest of `<spokeVault>/handoffs/*.json` and the not-yet-archived `<spokeVault>/handoff.json`, by mtime, skipping a corrupt file in favor of the next-newest valid one. Null if none exist / all are corrupt.
  *
@@ -34,7 +35,8 @@ export function readNewestArchivedHandoff(spokeVault: string, now: number, inclu
     let content: unknown;
     try {
       content = JSON.parse(fs.readFileSync(candidate.full, "utf-8"));
-    } catch {
+    } catch (e) {
+      reportDamaged("captains", candidate.full, e);
       continue; // corrupt — try the next-newest
     }
     return { filename: candidate.name, path: candidate.full, ageMs: now - candidate.mtime.getTime(), content: candidate.live ? null : content, ...(candidate.live ? { live: true } : {}) };

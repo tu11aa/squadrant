@@ -25,12 +25,13 @@ function rig(setting: DashboardSetting = { enabled: true, port: 7878 }) {
   dirs.push(stateRoot);
   const children: (Child & { port: number })[] = [];
   const logs: string[] = [];
-  const box = { setting, time: 0 };
+  const box = { setting, time: 0, code: "a" as string | undefined };
   const sup = createDashboardSupervisor({
     stateRoot,
     log: (m) => { logs.push(m); },
     setting: () => box.setting,
     now: () => box.time,
+    code: () => box.code,
     spawn: (port) => { const c = Object.assign(new Child(), { port }); children.push(c); return c as never; },
   });
   return Object.assign(box, { stateRoot, children, logs, sup, tickAt(ms: number) { box.time = ms; sup.tick(); } });
@@ -58,6 +59,21 @@ describe("dashboard supervisor", () => {
     r.children[0].stdout.write("✔ Squadrant system dashboard → http://127.0.0.1:7878\n");
     await flush();
     expect(readDashboardState(r.stateRoot)).toMatchObject({ status: "serving", url: "http://127.0.0.1:7878", daemonPid: process.pid });
+  });
+
+  it("starts it again when an update put another build there, not while the file is gone for a moment", () => {
+    const r = rig();
+    r.tickAt(0);
+    r.code = undefined;
+    r.tickAt(5000);
+    r.code = "a";
+    r.tickAt(10_000);
+    expect(r.children).toHaveLength(1);
+    r.code = "b";
+    r.tickAt(15_000);
+    r.tickAt(20_000);
+    expect(r.children).toHaveLength(2);
+    expect(r.children[0].killed).toBe(true);
   });
 
   it("brings a crashed child back, waiting longer each time it dies young", () => {

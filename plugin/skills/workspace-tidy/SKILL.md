@@ -12,7 +12,7 @@ Run `squadrant workspace status` first. If it says "no catalog yet", stop and te
 **What you never do here**
 - **Move files with `mv`.** That can cost a document its title, notes and history. Moves go in the proposal and are done with `squadrant workspace move`.
 - **Delete.** `squadrant workspace sweep --apply` is the operator's, in their own terminal.
-- **Edit `kinds.yaml` directly.** You edit a copy; step 4 puts it in place.
+- **Edit `kinds.yaml` directly.** You edit a copy; step 4 puts it in place. The operator can also change kinds and groups, and take over new defaults, in the dashboard: Documents, then Settings. For one such change point them there; rules, features and outside folders are only changed here.
 
 ## 1. Look
 

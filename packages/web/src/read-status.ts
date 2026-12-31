@@ -1,6 +1,6 @@
 import { workspaceTitle, type SquadrantConfig } from "@squadrant/shared";
 import type { TaskRecord } from "@squadrant/shared";
-import type { ComponentHealth, HealthState } from "@squadrant/core";
+import type { ComponentHealth, HealthState } from "@squadrant/patrol";
 
 export type SquadrantdCall = (req: unknown) => Promise<unknown>;
 
@@ -71,7 +71,7 @@ export async function readAllStatuses(deps: ReadStatusDeps): Promise<ProjectStat
       for (const h of health ?? []) {
         if (h.kind === "captain") captainStateByProject.set(h.project, h.state);
       }
-    } catch { /* health unavailable — fall back to task-derived state only */ }
+    } catch { /* harmless: health unavailable — fall back to task-derived state only */ }
   }
 
   const rows: ProjectStatus[] = [];
@@ -87,6 +87,7 @@ export async function readAllStatuses(deps: ReadStatusDeps): Promise<ProjectStat
         excerpt: buildExcerpt(tasks),
       });
     } catch {
+      // harmless: the project is shown as offline
       rows.push({
         project: name,
         state: "offline",

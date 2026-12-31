@@ -1,6 +1,7 @@
 import { writeFileSync, readFileSync, renameSync } from "node:fs";
 import type { LivenessEntry } from "@squadrant/shared";
-import { reconcileLiveness } from "../liveness.js";
+import { reconcileLiveness } from "@squadrant/patrol";
+import { reportFault, reportDamaged } from "@squadrant/shared";
 
 export interface LivenessRegistryOpts {
   path: string;
@@ -17,7 +18,7 @@ export class LivenessRegistry {
 
   constructor(opts: LivenessRegistryOpts) {
     this.path = opts.path;
-    this.readFile = opts.readFile ?? ((p) => { try { return readFileSync(p, "utf-8"); } catch { return undefined; } });
+    this.readFile = opts.readFile ?? ((p) => { try { return readFileSync(p, "utf-8"); } catch { /* harmless: nothing was saved yet */ return undefined; } });
     this.writeFile = opts.writeFile ?? ((p, c) => { writeFileSync(`${p}.tmp`, c); renameSync(`${p}.tmp`, p); });
   }
 
@@ -27,7 +28,7 @@ export class LivenessRegistry {
     try {
       const arr = JSON.parse(raw) as LivenessEntry[];
       this.map = new Map(arr.map((e) => [e.project, e]));
-    } catch { this.map = new Map(); }
+    } catch (e) { reportDamaged("captains", this.path, e); this.map = new Map(); }
   }
 
   get(project: string): LivenessEntry | undefined { return this.map.get(project); }
@@ -53,6 +54,6 @@ export class LivenessRegistry {
   }
 
   private persist(): void {
-    try { this.writeFile(this.path, JSON.stringify(this.all(), null, 2)); } catch { /* best-effort */ }
+    try { this.writeFile(this.path, JSON.stringify(this.all(), null, 2)); } catch (error) { reportFault({ area: "captains", what: "which captains run could not be saved", error, once: this.path }); }
   }
 }

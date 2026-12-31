@@ -130,7 +130,7 @@ export class CmuxEventsBridge {
     const c = this.child;
     this.child = null;
     if (c) {
-      try { c.kill(); } catch { /* already gone */ }
+      try { c.kill(); } catch { /* harmless: it is gone already */ }
     }
   }
 
@@ -204,7 +204,7 @@ export class CmuxEventsBridge {
     try {
       f = JSON.parse(line);
     } catch {
-      return; // partial/non-JSON keepalive or ack we don't parse
+      return; // harmless: partial/non-JSON keepalive or ack we don't parse
     }
     // Only agent hook events; ignore ack/heartbeat and other categories.
     if (f?.type !== "event" || f.category !== "agent") return;
@@ -214,7 +214,7 @@ export class CmuxEventsBridge {
     // null, same as SubagentStop), so it must be handled here rather than
     // falling through the runState classification below — otherwise a
     // PreToolUse-opened pendingTool never gets a matching close from this
-    // bridge, goes stale, and eventually trips a false CREW STALLED on an
+    // bridge, goes stale, and eventually trips a false stall on an
     // actually-idle crew.
     // #1157: a failed tool call fires PostToolUseFailure instead — same close.
     if (f.name === "agent.hook.PostToolUse" || f.name === "agent.hook.PostToolUseFailure") {

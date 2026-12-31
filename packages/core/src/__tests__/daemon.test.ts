@@ -85,7 +85,7 @@ describe("daemon handler", () => {
 
   // #139: on daemon restart a LIVE interactive crew's cmux pane survives the
   // bounce, so it must NOT be moved to 'stalled' (the old behavior false-stalled
-  // it AND fired CREW STALLED). Only a PROVABLY-gone surface is terminalized.
+  // it). Only a PROVABLY-gone surface is terminalized.
   it("reconcile: interactive orphan with a GONE surface → cancelled (silent) (#139)", async () => {
     const store = createStore(dir);
     store.put(rec("i1", { state: "working", mode: "interactive" }));
@@ -93,7 +93,7 @@ describe("daemon handler", () => {
     const d = createDaemon({ store, now: () => 5000, isSurfaceAlive: async () => "gone", notify: async (a) => { calls.push(a); } });
     await d.reconcile();
     expect(store.get("p", "i1")?.state).toBe("cancelled");
-    expect(calls.length).toBe(0); // silent — no CREW STALLED re-emitted
+    expect(calls.length).toBe(0); // silent
   });
 
   it("reconcile: interactive orphan with a LIVE surface stays working (reattachable) (#139)", async () => {
@@ -158,22 +158,20 @@ describe("daemon handler", () => {
   });
 
   // #354: a quiet INTERACTIVE crew with no tool in flight is alive-thinking, NOT
-  // awaiting-input — the watchdog no longer flips it. It stays `working` and the
-  // sweep emits a distinct, non-alarming CREW QUIET notify (once per episode).
-  // #466: firstTurnConfirmedAt must be SET to take the "deep thinking" path;
-  // unset means the first turn may not have landed → CREW UNDELIVERED instead.
-  it("sweep: over-budget INTERACTIVE task with no tool in flight stays working + CREW QUIET (#354)", async () => {
+  // awaiting-input — the watchdog no longer flips it. It stays `working`,
+  // and nobody is told.
+  // #466: firstTurnConfirmedAt must be SET; unset means the first turn may not have
+  // landed → CREW UNDELIVERED instead.
+  it("sweep: over-budget INTERACTIVE task with no tool in flight stays working, without a message (#354)", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("s1i", { mode: "interactive", state: "working", lastHeartbeat: 0,
-      heartbeatBudgetMs: 100, firstTurnConfirmedAt: 1,  // confirmed → "deep thinking" path
+      heartbeatBudgetMs: 100, firstTurnConfirmedAt: 1,
       attempts: [{ attemptId: "a0", startedAt: 0, lastHeartbeatAt: 0 }] }));
     const d = createDaemon({ store, now: () => 1000, notify: async (a) => { calls.push(a); } });
     await d.sweep();
     expect(store.get("p", "s1i")?.state).toBe("working");
-    expect(calls.length).toBe(1);
-    expect(calls[0].message).toMatch(/CREW QUIET/);
-    expect(calls[0].event.type).toBe("task.quiet");
+    expect(calls).toEqual([]);
   });
 
   // #466: an interactive crew whose first turn is undelivered past the dedicated
@@ -193,21 +191,6 @@ describe("daemon handler", () => {
     expect(calls[0].message).toMatch(/CREW UNDELIVERED/);
     expect(calls[0].message).toMatch(/re-send/i);
     expect(calls[0].event.type).toBe("task.warn"); // actionable warn vehicle (#1017: never informational task.quiet)
-  });
-
-  // #466: same crew but WITH firstTurnConfirmedAt set → normal "deep thinking" path.
-  it("sweep: interactive quiet task WITH firstTurnConfirmedAt → CREW QUIET, not UNDELIVERED (#466)", async () => {
-    const store = createStore(dir);
-    const calls: any[] = [];
-    store.put(rec("u2", { mode: "interactive", state: "working", lastHeartbeat: 0,
-      firstTurnConfirmedAt: 50,  // first turn landed
-      heartbeatBudgetMs: 100, attempts: [{ attemptId: "a0", startedAt: 0, lastHeartbeatAt: 0 }] }));
-    const d = createDaemon({ store, now: () => 1000, notify: async (a) => { calls.push(a); } });
-    await d.sweep();
-    expect(store.get("p", "u2")?.state).toBe("working");
-    expect(calls.length).toBe(1);
-    expect(calls[0].message).toMatch(/CREW QUIET/);
-    expect(calls[0].message).not.toMatch(/UNDELIVERED/);
   });
 
   // #466: task within the undelivered budget (measured from createdAt) — no
@@ -384,9 +367,9 @@ describe("daemon handler", () => {
   });
 
   // #354: an interactive crew with a tool in flight (PreToolUse, no PostToolUse)
-  // past the tool-stall budget IS a hung tool call → stalled, with a tool-named,
-  // recoverable CREW STALLED warn.
-  it("sweep: INTERACTIVE crew with a hung tool past tool-stall budget → stalled + CREW STALLED(tool) (#354)", async () => {
+  // past the tool-stall budget IS a hung tool call → marked stalled for the board.
+  // Telling of a hang is Patrol's.
+  it("sweep: INTERACTIVE crew with a hung tool past tool-stall budget → stalled, without a message (#354)", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("s1t", { mode: "interactive", state: "working", lastHeartbeat: 0,
@@ -396,13 +379,12 @@ describe("daemon handler", () => {
     const d = createDaemon({ store, now: () => 11 * 60_000, notify: async (a) => { calls.push(a); } });
     await d.sweep();
     expect(store.get("p", "s1t")?.state).toBe("stalled");
-    expect(calls.length).toBe(1);
-    expect(calls[0].message).toMatch(/CREW STALLED.*Bash.*possibly hung/);
+    expect(calls).toEqual([]);
   });
 
   // #354: a long-but-live tool (within the tool-stall budget) does NOT trip —
   // the false-stalled guard for legit multi-minute test suites / builds.
-  it("sweep: INTERACTIVE crew with a tool in flight WITHIN tool-stall budget → no stall, no QUIET (#354)", async () => {
+  it("sweep: INTERACTIVE crew with a tool in flight WITHIN tool-stall budget → no stall (#354)", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("s1l", { mode: "interactive", state: "working", lastHeartbeat: 0,
@@ -418,7 +400,7 @@ describe("daemon handler", () => {
   // at the time — lastEvent recorded it anyway) but the matching PostToolUse
   // never arrived. Once the tool window outlives the stall budget, that
   // recorded Stop is positive proof the crew is idle, not hung — recover to
-  // awaiting-input (CREW IDLE) instead of a false CREW STALLED.
+  // awaiting-input (CREW IDLE) instead of stalled.
   it("sweep: stale pendingTool with a recorded turn-completed → recovers to awaiting-input, not stalled (#542)", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
@@ -455,7 +437,7 @@ describe("daemon handler", () => {
   // ── #139 backstop: sweep reaps interactive records whose surface is gone ─────
   // Covers opencode crews (no SessionEnd hook) and any missed claude SessionEnd.
   // A provably-gone surface means the crew can never make progress → cancelled,
-  // silently (NOT oscillated working↔stalled, NOT a re-fired CREW STALLED).
+  // silently (NOT oscillated working↔stalled).
   it("sweep: interactive WORKING record with a gone surface → cancelled (silent), within 24h budget (#139)", async () => {
     const store = createStore(dir);
     // Heartbeat is FRESH (well within the 24h budget) — proves the reap is
@@ -495,7 +477,7 @@ describe("daemon handler", () => {
 
   // The critical non-regression: a LEGITIMATELY-IDLE live crew (surface alive)
   // that is over its heartbeat budget must NEVER be reaped. Post-#354 a quiet
-  // thinking crew stays `working` (CREW QUIET, not awaiting-input); the point of
+  // thinking crew stays `working` (not awaiting-input); the point of
   // this test — alive/unknown surfaces are not false-reaped — still holds.
   it("sweep: interactive over-budget record with a LIVE surface → stays working, not reaped (#139/#354)", async () => {
     const store = createStore(dir);
@@ -768,7 +750,7 @@ describe("daemon handler", () => {
       state: "blocked", task: "x", createdAt: 1, lastHeartbeat: 1, lastEvent: "",
       heartbeatBudgetMs: 1000,
       attempts: [{ attemptId: "a", startedAt: 1, lastHeartbeatAt: 1 }],
-      gates: [{ gateId: "g1", taskId: "t1", kind: "input", question: "?", state: "pending", createdAt: 1 }],
+      gates: [{ gateId: "g1", taskId: "t1", kind: "input", question: "?", state: "pending", createdAt: 1, requestId: 7 }],
     };
     const store: any = {
       put: vi.fn(),
@@ -780,14 +762,14 @@ describe("daemon handler", () => {
     const d = createDaemon({
       store,
       now: () => 100,
-      resolveInteractiveGate: (taskId: string, payload: unknown) => { calls.push(["answer", taskId, payload]); },
+      resolveInteractiveGate: (taskId: string, payload: unknown, requestId?: number) => { calls.push(["answer", taskId, payload, requestId]); },
     });
     const res: any = await d.handle({ kind: "gate-resolve", project: "p", gateId: "g1", resolvedBy: "captain", payload: { text: "ok" } });
     expect(store.put).toHaveBeenCalled();
     const written = (store.put as any).mock.calls[0][0];
     expect(written.gates[0].state).toBe("resolved");
     expect(written.gates[0].resolvedBy).toBe("captain");
-    expect(calls).toEqual([["answer", "t1", { text: "ok" }]]);
+    expect(calls).toEqual([["answer", "t1", { text: "ok" }, 7]]);
   });
 
   // Regression: daemon must route provider=codex interactive dispatch to the
@@ -1663,20 +1645,6 @@ describe("daemon report-back on settle with originProject (#246)", () => {
     expect(calls[0].project).toBe("projB");
   });
 
-  it("fires notify to origin project on stall (sweep-synthetic)", async () => {
-    const store = createStore(dir);
-    const calls: Array<{ project: string; message: string }> = [];
-    const notify = vi.fn(async (a: { project: string; message: string }) => { calls.push(a); });
-    store.put(rec246("t-stall", { state: "working", lastHeartbeat: 0, heartbeatBudgetMs: 100, mode: "headless" }));
-    const d = createDaemon({ store, now: () => 2000, notify });
-
-    await d.sweep();
-
-    const originCalls = calls.filter((c) => c.project === "projA");
-    expect(originCalls.length).toBe(1);
-    expect(originCalls[0].message).toMatch(/stall|no heartbeat/i);
-  });
-
   it("dispatched task with originProject notifies B (target) mailbox with delegation message", async () => {
     const store = createStore(dir);
     const calls: Array<{ project: string; message: string }> = [];
@@ -1990,8 +1958,8 @@ describe("sweep: ghost CREW TIMEOUT suppression (#457)", () => {
     expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(0);
   });
 
-  // #1112 (spec D11): a live (or unverifiable) crew is never cancelled by the clock — CREW OVERTIME instead.
-  it("interactive task with ALIVE surface: NOT cancelled; CREW OVERTIME is notified", async () => {
+  // #1112 (spec D11): a live (or unverifiable) crew is never cancelled by the clock.
+  it("interactive task with ALIVE surface: NOT cancelled, and nobody is told", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("ghost-alive", {
@@ -2005,11 +1973,10 @@ describe("sweep: ghost CREW TIMEOUT suppression (#457)", () => {
     });
     await d.sweep();
     expect(store.get("p", "ghost-alive")?.state).toBe("working");
-    expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(0);
-    expect(calls.filter((c) => c.message.includes("CREW OVERTIME"))).toHaveLength(1);
+    expect(calls).toEqual([]);
   });
 
-  it("interactive task with UNKNOWN surface liveness: NOT cancelled; CREW OVERTIME is notified (conservative)", async () => {
+  it("interactive task with UNKNOWN surface liveness: NOT cancelled, and nobody is told (conservative)", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("ghost-unknown", {
@@ -2023,7 +1990,7 @@ describe("sweep: ghost CREW TIMEOUT suppression (#457)", () => {
     });
     await d.sweep();
     expect(store.get("p", "ghost-unknown")?.state).toBe("working");
-    expect(calls.filter((c) => c.message.includes("CREW OVERTIME"))).toHaveLength(1);
+    expect(calls).toEqual([]);
   });
 
   it("HEADLESS task: notify IS called regardless of isSurfaceAlive (headless has no cmux surface)", async () => {
@@ -2089,11 +2056,10 @@ describe("purge (#378)", () => {
 });
 
 // ── Bug #857: a crew stuck in 'blocked' never re-notifies ─────────────────────
-// Two gaps: (1) a SECOND question while already blocked hit the "same state"
-// guard in firePush and was silently dropped; (2) a crew that STAYS blocked
-// had no re-nudge at all. B1 fires a fresh push when the question differs (a
-// literally-identical repeat stays suppressed per #174); B2 emits exactly one
-// reminder per blocked episode once it outlives the threshold.
+// A SECOND question while already blocked hit the "same state" guard in firePush
+// and was silently dropped. B1 fires a fresh push when the question differs (a
+// literally-identical repeat stays suppressed per #174). A crew that STAYS blocked
+// is Patrol's to tell.
 describe("daemon – blocked re-notification (#857)", () => {
   let dir: string;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "cp-d-renotify-")); });
@@ -2155,63 +2121,6 @@ describe("daemon – blocked re-notification (#857)", () => {
     await d.handle({ kind: "event", project: "p", event: { type: "task.input.requested", id: "t-q3", requestId: 3, question: "new?" } });
     expect(calls).toHaveLength(1);
     expect(calls[0].message).toContain("new?");
-  });
-
-  // B2: one reminder once the episode outlives the threshold, then silence.
-  it("a crew blocked past the threshold gets exactly one re-nudge reminder (#857 B2)", async () => {
-    const store = createStore(dir);
-    store.put(rec("t-nudge", { state: "blocked", question: "which env?", lastHeartbeat: 0, heartbeatBudgetMs: 86_400_000 }));
-    const calls: any[] = [];
-    const d = createDaemon({ store, now: () => 31 * 60_000, notify: async (a) => { calls.push(a); }, blockedRenudgeMs: 30 * 60_000 });
-    await d.sweep();
-    expect(calls).toHaveLength(1);
-    expect(calls[0].message).toContain("CREW BLOCKED REMINDER");
-    expect(calls[0].message).toContain("which env?");
-    expect(calls[0].message).toMatch(/reminder/i);
-    // Second sweep — no spam.
-    calls.length = 0;
-    await d.sweep();
-    expect(calls).toHaveLength(0);
-  });
-
-  it("does not re-nudge a blocked crew still within the threshold (#857 B2)", async () => {
-    const store = createStore(dir);
-    store.put(rec("t-nudge2", { state: "blocked", question: "q?", lastHeartbeat: 0, heartbeatBudgetMs: 86_400_000 }));
-    const calls: any[] = [];
-    const d = createDaemon({ store, now: () => 5 * 60_000, notify: async (a) => { calls.push(a); }, blockedRenudgeMs: 30 * 60_000 });
-    await d.sweep();
-    expect(calls).toHaveLength(0);
-  });
-
-  it("a new blocked episode re-nudges after the previous one is answered (#857 B2 reset)", async () => {
-    const store = createStore(dir);
-    store.put(rec("t-ep", { state: "blocked", question: "q1?", lastHeartbeat: 0, heartbeatBudgetMs: 86_400_000 }));
-    const calls: any[] = [];
-    const clock = { t: 31 * 60_000 };
-    const d = createDaemon({ store, now: () => clock.t, notify: async (a) => { calls.push(a); }, blockedRenudgeMs: 30 * 60_000 });
-    await d.sweep();
-    expect(calls).toHaveLength(1);
-    // Captain answers → working (leaves the blocked episode).
-    await d.handle({ kind: "event", project: "p", event: { type: "task.started", id: "t-ep" } });
-    // Crew blocks again later.
-    await d.handle({ kind: "event", project: "p", event: { type: "task.approval.requested", id: "t-ep", requestId: 4, question: "q2?", kind: "bash" } });
-    calls.length = 0;
-    clock.t += 31 * 60_000;
-    await d.sweep();
-    expect(calls).toHaveLength(1);
-    expect(calls[0].message).toContain("CREW BLOCKED REMINDER");
-  });
-
-  it("does not re-nudge while the operator holds the crew (#649 stays authoritative)", async () => {
-    const store = createStore(dir);
-    store.put(rec("t-hold", {
-      state: "blocked", question: "q?", lastHeartbeat: 0, heartbeatBudgetMs: 86_400_000,
-      operatorHold: { since: 0, note: "operator" },
-    }));
-    const calls: any[] = [];
-    const d = createDaemon({ store, now: () => 31 * 60_000, notify: async (a) => { calls.push(a); }, blockedRenudgeMs: 30 * 60_000 });
-    await d.sweep();
-    expect(calls.filter((c) => /CREW BLOCKED REMINDER/.test(c.message))).toHaveLength(0);
   });
 });
 

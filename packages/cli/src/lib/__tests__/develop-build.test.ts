@@ -53,7 +53,7 @@ describe("develop build", () => {
   it("tries the build under an isolated config, so it never writes to the live install", () => {
     createDevelopBuilder({ root, pkgRoot: "/x", exec: exec() }).build(COMMIT);
     const tries = ran.filter((r) => r.argv.includes("--help"));
-    expect(tries).toHaveLength(2);
+    expect(tries).toHaveLength(3);
     for (const t of tries) expect(t.env?.SQUADRANT_CONFIG?.startsWith(root)).toBe(true);
   });
 

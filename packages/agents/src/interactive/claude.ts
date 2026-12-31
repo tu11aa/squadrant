@@ -3,16 +3,16 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { InteractiveHookAdapter } from "./types.js";
-import type { ControlEvent } from "@squadrant/shared";
+import { TOOL_MATCHERS, type ControlEvent } from "@squadrant/shared";
 import { PERMISSION_ECHO_REASON } from "@squadrant/core";
 
 // PostToolUse fires after EVERY tool call mid-turn — it is the only liveness
 // signal that refreshes the heartbeat while a crew is still working.
 // Stop fires at turn completion and maps to task.turn.completed so the task
 // transitions to awaiting-input (immune to stall detection) — without this,
-// a captain AFK for >heartbeatBudgetMs would get a false CREW STALLED.
-// SubagentStop fires only at a turn boundary but is liveness-only — it fires
-// while the parent agent still owns the turn. SessionEnd is NOT liveness: it
+// a captain AFK for >heartbeatBudgetMs would get a false stall.
+// SubagentStop is liveness-only and can also arrive after the turn's end (the
+// reducer then ignores it, t114). SessionEnd is NOT liveness: it
 // signals the session is gone (crash / Ctrl-C / /exit), so it terminalizes the
 // record (→ task.session.ended) rather than resuming 'working' (#139).
 // UserPromptSubmit fires before Claude processes each prompt submission, including
@@ -60,6 +60,7 @@ export function probeClaudeSettingsFlag(): "flag" | "project-dir" {
     const help = execSync("claude --help", { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
     return help.includes("--settings ") ? "flag" : "project-dir";
   } catch {
+    // harmless: the way that every version knows is taken
     return "project-dir";
   }
 }
@@ -98,43 +99,83 @@ function installHookEntry(hooks: Record<string, unknown>, event: string, matcher
 }
 
 // The global set (~/.claude/settings.json) owns every lifecycle event except these: it has no SubagentStop, and
-// its PostToolUse entry is Read-only and reports no liveness.
+// its PostToolUse entry is for Read only.
 const CREW_ONLY_EVENTS: readonly string[] = ["PostToolUse", "SubagentStop"];
+/** Every tool but Read. */
+const NOT_READ = "^(?!Read$)";
 
-/** Drop `${hookCmd} <event>` handlers (an earlier spawn's) for events the global set owns. */
-function removeGloballyOwnedHandlers(hooks: Record<string, unknown>, hookCmd: string): void {
-  const owned = new Set([...EVENTS, ...MATCHED_EVENTS.map(([ev]) => ev)]
-    .filter((ev) => !CREW_ONLY_EVENTS.includes(ev)).map((ev) => `${hookCmd} ${ev}`));
+/**
+ * A crew hook as squadrant writes it or wrote it: `squadrant crew _hook <event>`, node and the CLI (with or without
+ * dist/hook.js), or `[ -e <hook.js> ] && exec …; squadrant crew _hook <event>`.
+ */
+const CREW_HOOK_COMMAND = /(?:^(?:squadrant|cockpit)|dist\/index\.js'?|^\[ -e .*dist\/index\.js'? crew _hook \S+; squadrant|^K=.* && exit 0; .*squadrant) crew _hook (\S+)$/;
+
+/** The event a crew hook of ours is for; undefined for every other command. */
+export function crewHookEvent(command: unknown): string | undefined {
+  return typeof command === "string" ? CREW_HOOK_COMMAND.exec(command)?.[1] : undefined;
+}
+
+/**
+ * Takes every handler that `drop` says out of `hooks`. Entries and events that this empties go with it.
+ * Returns how many handlers went.
+ */
+export function removeHookHandlers(hooks: Record<string, unknown>, drop: (command: unknown, event: string) => boolean): number {
+  let removed = 0;
   for (const [event, entries] of Object.entries(hooks)) {
     if (!Array.isArray(entries)) continue;
+    const before = removed;
     const kept = entries.flatMap((m: any) => {
       if (!Array.isArray(m?.hooks)) return [m];
-      const rest = m.hooks.filter((h: any) => !owned.has(h?.command));
+      const rest = m.hooks.filter((h: any) => !drop(h?.command, event));
+      removed += m.hooks.length - rest.length;
       if (rest.length === m.hooks.length) return [m];
       return rest.length ? [{ ...m, hooks: rest }] : [];
     });
+    if (removed === before) continue;
     if (kept.length) hooks[event] = kept;
     else delete hooks[event];
   }
+  return removed;
 }
+
+/** What a crew hook runs: the start of the command (the event goes after it), or the whole command for an event. */
+export type CrewHookCmd = string | ((event: string) => string);
 
 /**
  * Pure, idempotent merge of squadrant hooks into a Claude settings object. With `globalHooks` the global set is
  * installed, so only the events it lacks are written; without it this is the crew's whole lifecycle bridge.
+ * `globalReadSignals`: the global Read hook sends the alive signal, so the crew's PostToolUse leaves out Read.
+ * `moduleGuard`: shell that leaves when squadrant's module in the session reports its tools; the end of those tools gets
+ * an entry with it, and the end of every other one an entry without.
+ * What an earlier spawn wrote, in any form of the command, is replaced.
  */
-export function mergeClaudeHooks(settings: any, hookCmd: string, opts: { globalHooks?: boolean } = {}): any {
+export function mergeClaudeHooks(settings: any, hookCmd: CrewHookCmd, opts: { globalHooks?: boolean; globalReadSignals?: boolean; moduleGuard?: string } = {}): any {
+  const commandFor = typeof hookCmd === "string" ? (event: string) => `${hookCmd} ${event}` : hookCmd;
   const next = structuredClone(settings ?? {});
   next.hooks ??= {};
+  // Gone: the global set's events, the other form of the command, and PostToolUse, whose matcher may change.
+  removeHookHandlers(next.hooks, (command, event) => {
+    const wanted = command === commandFor(event);
+    if (!wanted && crewHookEvent(command) !== event) return false;
+    return !wanted || event === "PostToolUse" || (opts.globalHooks === true && !CREW_ONLY_EVENTS.includes(event));
+  });
   if (opts.globalHooks) {
-    removeGloballyOwnedHandlers(next.hooks, hookCmd);
-    for (const ev of CREW_ONLY_EVENTS) installHookEntry(next.hooks, ev, "", `${hookCmd} ${ev}`);
+    for (const ev of CREW_ONLY_EVENTS) {
+      if (ev === "PostToolUse" && opts.globalReadSignals && opts.moduleGuard) {
+        installHookEntry(next.hooks, ev, TOOL_MATCHERS.moduleButRead, opts.moduleGuard + commandFor(ev));
+        installHookEntry(next.hooks, ev, TOOL_MATCHERS.notModule, commandFor(ev));
+        continue;
+      }
+      const matcher = ev === "PostToolUse" && opts.globalReadSignals ? NOT_READ : "";
+      installHookEntry(next.hooks, ev, matcher, commandFor(ev));
+    }
     return next;
   }
   for (const ev of EVENTS) {
-    installHookEntry(next.hooks, ev, "", `${hookCmd} ${ev}`);
+    installHookEntry(next.hooks, ev, "", commandFor(ev));
   }
   for (const [ev, matcher] of MATCHED_EVENTS) {
-    installHookEntry(next.hooks, ev, matcher, `${hookCmd} ${ev}`);
+    installHookEntry(next.hooks, ev, matcher, commandFor(ev));
   }
   return next;
 }
@@ -183,7 +224,7 @@ export function findTranscript(sessionId: string, cwd: string, root = join(homed
   if (derived && existsSync(derived)) return derived;
   if (!/^[\w-]+$/.test(sessionId)) return null;
   let dirs: string[];
-  try { dirs = readdirSync(root); } catch { return null; }
+  try { dirs = readdirSync(root); } catch { /* harmless: no folder: there is no transcript yet */ return null; }
   return dirs.map((d) => join(root, d, `${sessionId}.jsonl`)).find((f) => existsSync(f)) ?? null;
 }
 
@@ -200,7 +241,7 @@ function readLastAssistantText(transcriptPath: string): string | null {
       const line = lines[i].trim();
       if (!line) continue;
       let entry: any;
-      try { entry = JSON.parse(line); } catch { continue; }
+      try { entry = JSON.parse(line); } catch { /* harmless: the last line may be half written */ continue; }
       const isAssistant = entry?.type === "assistant" || entry?.message?.role === "assistant";
       if (!isAssistant) continue;
       const content = entry?.message?.content;
@@ -217,6 +258,7 @@ function readLastAssistantText(transcriptPath: string): string | null {
     }
     return null;
   } catch {
+    // harmless: without a transcript there is no last text, and the caller goes on without it
     return null;
   }
 }
@@ -444,6 +486,7 @@ export function readAttributionDisabled(homeDir: string): boolean {
     };
     return s.attribution?.commit === "" || s.includeCoAuthoredBy === false;
   } catch {
+    // harmless: the installer of the hooks tells of settings that cannot be read
     return false;
   }
 }
@@ -584,13 +627,13 @@ export function redactApiError(error: unknown): string {
 /**
  * Map a Claude hook event name to a squadrant ControlEvent. Codifies the anti-#2576
  * invariant: NO Claude hook ever maps to `task.done`/`task.failed`.
- * PostToolUse/SubagentStop = resume-liveness only (task.progress). SessionEnd is
+ * PostToolUse/SubagentStop = liveness only (task.progress). SessionEnd is
  * the lone terminalizing hook: the session is gone, so it maps to
  * task.session.ended → cancelled (#139) — silent, never done/failed.
  * Terminal `done`/`failed` come exclusively from explicit `squadrant crew signal`.
  *
  * Stop = turn boundary. It normally maps to task.turn.completed → awaiting-input
- * (stall-immune) so a captain reviewing output never trips a false CREW STALLED
+ * (stall-immune) so a captain reviewing output never trips a false stall
  * (fixes #131). NARROW EXCEPTION #1 (#174): when the crew's last assistant message
  * ENDS with a direct question, Stop maps to task.blocked instead, surfacing the
  * question to the captain as CREW BLOCKED. The last-assistant text is obtained from
@@ -733,8 +776,8 @@ export function mapClaudeHookToEvent(
     case "SubagentStop":
     case "PostToolUse":
     case "PostToolUseFailure": // #1157: a failed tool call closes the tool window like a successful one
-      // The only resume-liveness hooks: PostToolUse fires after every tool call
-      // mid-turn; SubagentStop fires while the parent still owns the turn.
+      // Liveness hooks: PostToolUse fires after every tool call mid-turn. SubagentStop can also follow the
+      // turn's Stop, so the reducer does not let it resume an awaiting-input crew (t114).
       return { type: "task.progress", id: taskId, note: event.toLowerCase() };
     case "UserPromptSubmit":
       // #470: fires before Claude processes each prompt, including the first.

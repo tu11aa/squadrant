@@ -15,6 +15,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@squadrant/shared": "workspace:*"
+    "@squadrant/shared": "workspace:*",
+    "chalk": "^5.4.0"
   }
 }

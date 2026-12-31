@@ -40,7 +40,7 @@ export function currentSenderLabel(config: ReturnType<typeof loadConfig>): strin
     env: process.env,
     currentProject: () => resolveCurrentProject(config),
     taskName: (project, id) => {
-      try { return createStore(stateRoot()).get(project, id)?.name; } catch { return undefined; }
+      try { return createStore(stateRoot()).get(project, id)?.name; } catch { /* harmless: the message goes out with the id instead of the name */ return undefined; }
     },
   });
 }

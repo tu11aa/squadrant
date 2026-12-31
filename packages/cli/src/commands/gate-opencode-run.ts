@@ -81,6 +81,7 @@ export async function runGateOpencodeRun(
     mkdirSync(dirname(logPath), { recursive: true });
     logFd = openSync(logPath, "a");
   } catch {
+    // harmless: the launch goes on without a log
     logFd = undefined;
   }
   const fileLog = (m: string) => {
@@ -88,7 +89,7 @@ export async function runGateOpencodeRun(
     try {
       writeSync(logFd, `[squadrant] ${m}\n`);
     } catch {
-      // never let logging break the launch
+      // harmless: never let logging break the launch
     }
   };
   const log = deps.log ?? fileLog;

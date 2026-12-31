@@ -26,6 +26,7 @@ import {
   type GateConfig,
   type RouterConfig,
   type SquadrantConfig,
+  reportFault, reportDamaged,
 } from "@squadrant/shared";
 
 // ── public types ──────────────────────────────────────────────────────────────
@@ -225,7 +226,8 @@ export function matchTier1Deny(
     let re: RegExp;
     try {
       re = new RegExp(rule.match, "i");
-    } catch {
+    } catch (error) {
+      reportFault({ area: "gate", what: `a deny rule cannot be read, so it denies nothing: ${rule.match}`, error, first: true, once: rule.match });
       continue;
     }
     if (re.test(subject)) return { reason: rule.reason };
@@ -257,6 +259,7 @@ export function extractToolPayload(toolName: string, toolInput: unknown): string
   try {
     return JSON.stringify(input).slice(0, MAX_PAYLOAD_CHARS);
   } catch {
+    // harmless: an input that is no JSON; the rules see an empty one
     return "";
   }
 }
@@ -276,6 +279,7 @@ export function extractUserIntentFromTranscript(jsonl: string): string | null {
     try {
       entry = JSON.parse(line);
     } catch {
+      // harmless: the last line may be half written
       continue;
     }
     const isUser = entry?.type === "user" || entry?.message?.role === "user";
@@ -300,6 +304,7 @@ export function readUserIntent(transcriptPath: string | undefined): string | nul
   try {
     return extractUserIntentFromTranscript(readFileSync(transcriptPath, "utf-8"));
   } catch {
+    // harmless: without a transcript nothing is known of what the person wants
     return null;
   }
 }
@@ -456,7 +461,8 @@ export class GateDecisionCache implements DecisionCacheLike {
       return parsed && typeof parsed === "object" && !Array.isArray(parsed)
         ? (parsed as Record<string, GateCacheEntry>)
         : {};
-    } catch {
+    } catch (e) {
+      reportDamaged("gate", this.path, e);
       return {};
     }
   }
@@ -480,11 +486,12 @@ export class GateDecisionCache implements DecisionCacheLike {
       mkdirSync(dirname(this.path), { recursive: true });
       writeFileSync(tmp, JSON.stringify(next), "utf-8");
       renameSync(tmp, this.path);
-    } catch {
+    } catch (error) {
+      reportFault({ area: "gate", what: "a decision could not be remembered, so the same question comes again", error, once: this.path });
       try {
         unlinkSync(tmp);
       } catch {
-        /* best-effort */
+        /* harmless: the temporary file was never written */
       }
     }
   }

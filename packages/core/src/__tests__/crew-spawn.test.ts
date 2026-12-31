@@ -368,7 +368,7 @@ describe("runCrewSpawn", () => {
       await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
 
       // #1064: resume.json (launch params for `crew resume`) and the #1311 start claim are the only files written — no spill.
-      expect(vi.mocked(nodefs.writeFileSync).mock.calls.map((c) => String(c[0])).filter((f) => !f.includes("/resuming/")).map((f) => path.basename(f))).toEqual(["resume.json"]);
+      expect(vi.mocked(nodefs.writeFileSync).mock.calls.map((c) => String(c[0])).filter((f) => !f.includes("/resuming/") && !f.includes("/patrol/")).map((f) => path.basename(f))).toEqual(["resume.json"]);
       expect(deps.sendFirstTurn).toHaveBeenCalledWith(
         expect.anything(),
         expect.stringContaining("fix the bug"),
@@ -2370,7 +2370,7 @@ describe("runCrewClose", () => {
 
   // ── #513: same-name respawn zombie regression ────────────────────────────
   // Repro: spawn cv-qa (opencode) -> close IMMEDIATELY -> respawn cv-qa
-  // (claude). The daemon later fires a false CREW STALLED for the CLOSED
+  // (claude). The daemon later fires a false stall for the CLOSED
   // opencode task because close's single listTasks() snapshot missed the
   // record (registration race) and/or a stale same-name record survives
   // uncancelled once a second one exists.

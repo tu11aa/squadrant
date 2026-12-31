@@ -6,6 +6,8 @@ import { hasEnded, inSetup, planInReview, sessionStep, type PlannerBoard, type P
 const DIALOG_MS = 10 * 60_000;
 /** Work with no sign of life for this long is looked at. */
 const LIFE_MS = 60 * 60_000;
+/** A captain gets this long to answer its crew. */
+const ANSWER_MS = 30 * 60_000;
 /** A session that just became idle may still be about to report. */
 const IDLE_MS = 60_000;
 /** A card that was just asked for its report gets this long to answer. */
@@ -75,11 +77,13 @@ export function findings(board: PlannerBoard, facts: PatrolFacts, now: number): 
     // Every project with the commander, on Manual too: a repair decides nothing.
     const mode = p.mode?.is ?? "manual";
     if (mode === "automatic" && paused.has(p.scope)) continue;
-    if (mode === "automatic" && !(t.goalId && inRun.has(t.goalId))) continue;
     const parent = t.parent ? board.tasks.find((c) => c.project === t.project && c.id === t.parent) : undefined;
+    // A healer's card belongs to no goal, and is Patrol's in both modes.
+    const healer = !!(parent ?? t).fault;
+    if (mode === "automatic" && !healer && !(t.goalId && inRun.has(t.goalId))) continue;
     // A backlog card has no session that could hang; a parked one is left alone, with its crews.
     if ((t.stage !== "planning" && t.stage !== "progress") || t.parked || (parent?.parked && !hasEnded(parent))) continue;
-    const found = look(t, board, mode, facts.cards[`${t.project}/${t.id}`] ?? {}, facts.awakeSince ?? 0, now);
+    const found = look(t, board, healer ? "automatic" : mode, facts.cards[`${t.project}/${t.id}`] ?? {}, facts.awakeSince ?? 0, now);
     if (found) out.push({ project: t.project, task: t.id, ...found });
   }
   return out;
@@ -89,7 +93,7 @@ type Seen = Pick<Finding, "cause" | "says" | "since">;
 
 /** How close to the end of a session a closing of squadrant's own explains it. */
 const OURS_MS = 5 * 60_000;
-/** While the operator decides: a session that was closed through squadrant stays closed. On Automatic closing one by hand parks the card. */
+/** While the operator decides: a session that was closed through squadrant stays closed. On Automatic, and for a healer, closing one by hand parks the card. */
 const byHand = (t: PlannerCard, mode: PlannerMode) => mode !== "automatic" && t.light === "closed" && t.closedAt !== undefined && (!t.end || Math.abs(t.end.at - t.closedAt) < OURS_MS);
 
 function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFacts, awakeSince: number, now: number): Seen | undefined {
@@ -122,15 +126,21 @@ function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFac
     const sign = Math.max(t.lastActivityAt ?? 0, f.transcriptAt ?? 0, t.holder.startedAt, awakeSince);
     return !f.working && now - sign >= LIFE_MS ? seen("no-life", "at work, with no sign of life for an hour", sign) : undefined;
   }
-  if (t.light !== "idle" || t.messages.some((m) => m.state === "pending") || waitsForCrews(t, board)) return undefined;
+  if (t.light !== "idle" || t.messages.some((m) => m.state === "pending")) return undefined;
+  const left = leftOpen(t, board, awakeSince, now);
+  if (!left && waitsForCrews(t, board)) return undefined;
   // A session the operator opened and only gave a card: idle means they have not typed.
   if (t.holder.role === "session" || onStep) return undefined; // an idle session with a step is watched by the daemon itself
   if (f.merged || t.pr?.state === "merged") return seen("merged-unreported", `${t.pr?.url ?? "its pull request"} is merged and nothing was reported`, t.pr?.at ?? last);
   if (t.nudge?.silentAt) return seen("silent", "ended its turn without a report, also after it was asked", t.nudge.silentAt);
   const since = Math.max(last, t.turn?.at ?? 0, ...t.messages.map((m) => m.settledAt ?? 0));
   if (now - since < IDLE_MS || (t.nudge && now - t.nudge.at < ASKED_MS)) return undefined;
-  return seen("no-report", "its turn ended with nothing reported and nothing pending", since);
+  return seen("no-report", left ? `its turn ended, and a question of its crew ${left.id} is open for over 30 minutes` : "its turn ended with nothing reported and nothing pending", since);
 }
+
+/** A crew that asked this captain and got no answer. Such a captain waits for nobody, whatever its other crews do. */
+const leftOpen = (t: PlannerCard, b: PlannerBoard, awakeSince: number, now: number) => b.tasks.find((c) => c.project === t.project && c.parent === t.id && !hasEnded(c)
+  && c.question?.for === "captain" && now - Math.max(c.question.askedAt, awakeSince) >= ANSWER_MS);
 
 /** A child that still works, is being started, or has a question out to the operator. */
 const waitsForCrews = (t: PlannerCard, b: PlannerBoard) => b.tasks.some((c) => c.project === t.project && c.parent === t.id && !hasEnded(c)

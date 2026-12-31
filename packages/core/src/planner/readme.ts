@@ -139,7 +139,7 @@ The same before review and at Done: the task's session is told, with the step, t
 
 After a failed Done your word stands: when the work passed again, Done goes on by itself. Send the work back, drop it or move the card, and you are asked again.
 
-You decide only when the session cannot: it asks or gives up, a step it was given itself failed, or a step failed the fourth time in a row: its session solves up to three, and at the fourth it changes nothing, explains it in its tab and waits for your answer. Then the card is in "Waiting for you" with the end of the output. "Try again" goes on from that step and reads the steps that are not done yet from the file again, so you can correct it first. "Redo" sends the work back to its session. "Just mark done" leaves the steps out.
+You decide only when the session cannot: it asks or gives up, a step it was given itself failed, or a step failed the fourth time in a row: its session solves up to three, and at the fourth it changes nothing, explains it in its tab and waits for your answer. A review counts for itself: its findings are blockers, bugs or minor ones. Minor ones are only written down. A blocker or a bug goes back to the session, three times each; a bug that is still open then gets a card of its own in the backlog and the work goes on, a blocker waits for you. After five reviews nothing goes back any more. Every review is a file on the card, \`review-<n>.md\`. Whatever waits for you is in "Waiting for you", with what stopped. "Try again" goes on from that step and reads the steps that are not done yet from the file again, so you can correct it first. "Redo" sends the work back to its session. "Just mark done" leaves the steps out.
 
 No step runs when the branch is not as it was checked: other commits, files that are not committed, another branch. Only a \`session\` step may add commits. Nothing ever runs from develop, main, master, the remote's default branch or the base itself.
 
@@ -163,7 +163,7 @@ export const ASK_ABOUT_DONE = `This project has no Done workflow yet: nothing ru
 
 export function writeReadme(docsRoot: string): void {
   const file = join(docsRoot, "README.md");
-  try { if (readFileSync(file, "utf-8") === README) return; } catch { /* not there */ }
+  try { if (readFileSync(file, "utf-8") === README) return; } catch { /* harmless: it is not there yet and is written below */ }
   mkdirSync(docsRoot, { recursive: true });
   writeFileAtomicSync(file, README);
 }

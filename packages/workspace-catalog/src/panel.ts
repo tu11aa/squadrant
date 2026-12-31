@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, type DashboardPanel, type DocumentRootsExport, type PanelNeed, type PanelResponse, type PanelSummary } from "@squadrant/shared";
 import { MAX_FILE_BYTES, runAction, type ActResult } from "./actions.js";
-import { innerDocuments, type Ctx } from "./catalog.js";
+import { foldedFiles, innerDocuments, type Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
 import { allRoots, groupOf, loadKinds, type Kinds, type Root } from "./kinds.js";
 import { renderPage } from "./page.js";
@@ -95,8 +95,9 @@ function serve(i: Pick<Item, "mode" | "status" | "location" | "title">): PanelRe
   let file = i.location;
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
   if (st?.isDirectory()) {
-    const index = path.join(file, "index.html");
-    if (!fs.lstatSync(index, { throwIfNoEntry: false })?.isFile()) {
+    // The page of a live check is review.html (t100), first as on the planner board.
+    const index = ["review.html", "index.html"].map((f) => path.join(i.location, f)).find((f) => fs.lstatSync(f, { throwIfNoEntry: false })?.isFile());
+    if (!index) {
       const names = listFiles(file).sort();
       return { contentType: TEXT, body: `${file}\n${names.length} files\n\n${names.slice(0, 2000).join("\n")}${names.length > 2000 ? "\n…" : ""}\n` };
     }
@@ -115,19 +116,20 @@ function serve(i: Pick<Item, "mode" | "status" | "location" | "title">): PanelRe
 }
 
 /**
- * One document inside a folder item. Only a name the catalog lists, and only if, links followed, it is still inside
- * the folder: a file or a directory on the way can have been swapped for a link since the scan.
+ * One document inside a folder item. Only a name the catalog lists or once had an entry for, and only if, links
+ * followed, it is still inside the folder: a file or a directory on the way can have been swapped for a link since.
  */
 function serveInner(ctx: Ctx, i: Item, name: string): PanelResponse | null {
-  if (!innerDocuments(ctx, i).files.includes(name)) return null;
+  if (!innerDocuments(ctx, i).files.includes(name) && !foldedFiles(ctx).get(i.id)?.some((f) => f.file === name)) return null;
   let file: string, folder: string;
   try {
     file = fs.realpathSync(path.join(i.location, name));
     folder = fs.realpathSync(i.location);
   } catch {
+    // harmless: no such file, and the reader gets a 404
     return null;
   }
-  return file.startsWith(folder + path.sep) && fs.statSync(file).isFile() ? serve({ ...i, location: file, title: name }) : null;
+  return file.startsWith(folder + path.sep) ? serve({ ...i, location: file, title: name }) : null;
 }
 
 /** The documents these writers made, newest first (`crew:<task>`, `session:<id>`), for the card of their task (#1269). */

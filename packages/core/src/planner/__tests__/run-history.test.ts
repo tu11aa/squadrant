@@ -175,7 +175,7 @@ describe("the runs that are kept", () => {
     expect(last()).toMatchObject({ waits: [], live: { id, says: "Not made yet: at work" } });
     await x.act({ type: "report.ask", id, question: "Which port?" }, x.cap(id));
     expect(last()).toMatchObject({ waits: [{ id, says: "Which port?" }], live: { says: "Not made yet: Which port?" } });
-    await x.act({ type: "task.answer", id, text: "7878" }); const evidence = join(x.dir, "seen"); mkdirSync(evidence);
+    await x.act({ type: "task.answer", id, text: "7878" }); const evidence = join(x.dir, "seen"); mkdirSync(evidence); writeFileSync(join(evidence, "review.html"), "<p>seen</p>");
     await x.act({ type: "report.finished", id, note: "every line holds", liveCheck: evidence }, x.cap(id));
     expect(last()).toMatchObject({ waits: [{ id }], live: { id, says: "every line holds", evidence } });
     await x.act({ type: "goal.check", id: "g1", verdict: "met", text: "all" }, { role: "commander", via: "mcp" });

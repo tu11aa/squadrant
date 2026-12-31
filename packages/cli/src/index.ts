@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { ensureRuntimeSynced, linkEntrySkills, readConfigFileSync, writeConfigFileSync, isolatedConfigDir, runtimeDir } from "@squadrant/shared";
+import { reportFault, ensureRuntimeSynced, linkEntrySkills, readConfigFileSync, writeConfigFileSync, isolatedConfigDir, runtimeDir } from "@squadrant/shared";
 import { ensureDaemon, isOperatorInitiatedCommand, isReadOnlyCrewCommand, isReadOnlyTopLevelCommand, isHookInvocation } from "@squadrant/core";
 import { syncShippedOpencodeSkills } from "@squadrant/agents";
 import { cliFailure } from "./lib/cli-failure.js";
@@ -44,7 +44,9 @@ import { tokensCommand } from "./commands/tokens.js";
 import { telegramCommand } from "./commands/telegram.js";
 import { hooksCommand } from "./commands/hooks.js";
 import { gateCommand } from "./commands/gate.js";
+import { slotsCommand } from "./commands/slots.js";
 import { verifyCommand } from "./commands/verify.js";
+import { liveCheckCommand } from "./commands/live-check.js";
 import { workCommand } from "./commands/work.js";
 import { handoffCommand } from "./commands/handoff.js";
 import { captainCommand } from "./commands/captain.js";
@@ -142,7 +144,9 @@ if (process.argv[2] !== "config" && !isolated && !hook) {
         void notifyIfUpdateAvailable({ config: cfg, currentVersion: pkg.version });
       }
     }
-  } catch {
+  } catch (error) {
+    // loadConfig tells of a config that is no JSON.
+    if (!(error instanceof SyntaxError)) reportFault({ area: "config", what: "the config could not be checked against this version", error });
     // Drift banner is best-effort; never block the CLI.
   }
 }
@@ -224,7 +228,9 @@ program.addCommand(tokensCommand);
 program.addCommand(telegramCommand);
 program.addCommand(hooksCommand());
 program.addCommand(gateCommand());
+program.addCommand(slotsCommand());
 program.addCommand(verifyCommand());
+program.addCommand(liveCheckCommand);
 program.addCommand(workCommand);
 program.addCommand(handoffCommand);
 program.addCommand(captainCommand);

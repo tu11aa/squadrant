@@ -36,6 +36,10 @@ describe("fingerprint", () => {
     const of = (message: string) => crash({ error: { name: "TypeError", message, stack: "TypeError: x\n    at Command.<anonymous> (/x/dist/index.js:1:1)" } });
     expect(fingerprint(of("x is not a function"))).not.toBe(fingerprint(of("cannot read y of null")));
   });
+  it("tells two commands apart that crash in a nameless function on the same words", () => {
+    const of = (command: string) => crash({ area: "commands", what: `squadrant ${command} crashed`, error: { name: "TypeError", message: "Cannot read properties of undefined (reading 'trim')", stack: "TypeError: x\n    at Command.<anonymous> (/x/dist/index.js:1:1)" } });
+    expect(fingerprint(of("projects"))).not.toBe(fingerprint(of("gate")));
+  });
   it("differs by module, by kind and by place", () => {
     const other = crash();
     other.error!.stack = "TypeError: x\n    at writePayload (/x/dist/index.js:1:1)";
@@ -52,6 +56,10 @@ describe("counting", () => {
     faults.add(line({ area: "messages", first: true }));
     expect(faults.all()[0].state).toBe("fault");
   });
+  it("counts at the third time what says so, also with the name of a crash", () => {
+    for (let i = 0; i < 2; i++) expect(faults.add(crash({ at: NOW + i, first: false })).state).toBe("seen");
+    expect(faults.add(crash({ at: NOW + 2, first: false })).state).toBe("fault");
+  });
   it("counts everything else at the third time within 24 hours", () => {
     faults.add(line({ at: NOW - 3 * DAY }));
     faults.add(line({ at: NOW - 100 }));
@@ -67,6 +75,31 @@ describe("counting", () => {
     ] as const) expect(faults.add({ at: NOW, area, what, first: true, error: { name: "Error", code, message: `connect ${code}` } }).state).toBe("fault");
     expect(faults.add({ at: NOW, area: "daemon", what: "the daemon crashed: unhandledRejection", first: true, error: { name: "TypeError", message: "fetch failed" } }).state).toBe("fault");
     expect(faults.add({ at: NOW, area: "dashboard", what: "the board shows offline, 429 is taken for a rate limit", first: true, said: true }).state).toBe("fault");
+  });
+});
+
+describe("worth a look (t81)", () => {
+  const look = (at = NOW) => line({ at, area: "done-steps", what: "the same refusal on many cards: No live check", look: "cards" });
+  it("never becomes a fault, however often", () => {
+    for (let i = 0; i < 5; i++) faults.add(look(NOW + i));
+    expect(faults.all()).toMatchObject([{ state: "look", count: 5 }]);
+  });
+  it("keeps what it is about, and says it in its words", () => {
+    expect(faults.add(look())).toMatchObject({ look: "cards", history: [{ text: "worth a look: many cards hear the same" }] });
+    expect(faults.add(line({ at: NOW, what: "the same log line", look: "line" }))).toMatchObject({ state: "look", look: "line", history: [{ text: "worth a look: the same line in the log 500 times or more in a day" }] });
+  });
+  it("comes back as worth a look when it was ignored and got worse", () => {
+    const { id } = faults.add(look());
+    faults.ignore(id, "known", "operator", NOW);
+    for (let i = 1; i < 3; i++) expect(faults.add(look(NOW + i)).state).toBe("ignored");
+    expect(faults.add(look(NOW + 3)).state).toBe("look");
+  });
+  it("is in the list with what is open, whatever its day, and can be asked for alone", () => {
+    faults.add(look(NOW - 5 * DAY));
+    faults.add(crash());
+    expect(listRange(faults.all(), {}, NOW).map((f) => f.state)).toEqual(["fault", "look"]);
+    expect(listRange(faults.all(), { state: "look" }, NOW)).toHaveLength(1);
+    expect(listRange(faults.all(), { state: "closed" }, NOW)).toEqual([]);
   });
 });
 

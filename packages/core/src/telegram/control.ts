@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { sendRequest } from "../protocol.js";
-import type { ComponentHealth } from "../liveness.js";
+import type { ComponentHealth } from "@squadrant/patrol";
 
 const pExecFile = promisify(execFile);
 
@@ -78,6 +78,7 @@ export function createIsCaptainAlive(sock: string): (project: string) => Promise
       const health = (await sendRequest(sock, { kind: "health", project }, 5000)) as ComponentHealth[];
       return captainAliveStateFromHealth(health ?? [], project);
     } catch {
+      // harmless: unknown is an answer of the probe
       return "unknown";
     }
   };

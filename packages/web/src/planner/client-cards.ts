@@ -6,7 +6,7 @@ import { REPORT_SCRIPT } from "./client-report.js";
 
 export const CARD_SCRIPT = String.raw`
 var ICONS={
- up:'<path d="M6 14l6-6 6 6"/>',down:'<path d="M6 10l6 6 6-6"/>',
+ shield:'<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>',up:'<path d="M6 14l6-6 6 6"/>',down:'<path d="M6 10l6 6 6-6"/>',
  flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',home:'<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/>',doc:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',sys:'<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
  funnel:'<path d="M4 6h16M7 12h10M10 18h4"/>',plus:'<path d="M12 5v14M5 12h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
  inbox:'<path d="M4 13l2-8h12l2 8v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',pen:'<path d="M4 20l1-4L16 5l3 3L8 19z"/>',play:'<path d="M7 5l12 7-12 7z"/>',hand:'<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16v.01"/>',check:'<path d="M5 12l5 5 9-10"/>',
@@ -42,7 +42,9 @@ function liveB(c,label){var k=c.finished&&c.finished.check||{},old=k.liveCheckOl
  return k.liveCheck?'<span class="b warn" title="'+esc(k.liveCheck)+' is not there">live check is gone</span>':k.noLiveCheck?'<span class="b" title="'+esc(k.noLiveCheck)+'">no live check</span>':'';}
 /** Its box "Finished" is shown: what was checked stands there. */
 function finBox(c){return c.finished&&!ended(c)&&!going(c)&&!c.more;}
-function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
+/** Patrol made this card for a fault: the badge opens it there. */
+function faultB(c){return c.fault?'<a href="#" class="b k patrol" data-openf="'+esc(c.fault.id)+'" title="Patrol made this card for the fault '+esc(c.fault.id)+'. Open the fault">'+ic('shield',12)+'Patrol'+(c.fault.attempt>1?' · second attempt':'')+'</a>':'';}
+function badges(c){var o=faultB(c)+'<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
  if(g)o+='<span class="b p" style="--c:'+hz(g)[2]+'" title="Goal '+esc(g.id+': '+g.text)+'">'+ic('target',12)+gnum(g)+esc(g.text.length>19?g.text.slice(0,18)+'…':g.text)+'</span>';
  if(phaseOf(M,c))o+='<span class="stp" title="Its place in the plan of the goal">phase '+phaseOf(M,c)+'</span>';
  if(c.holder)o+='<span class="b" title="'+esc(holderName(c)+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
@@ -52,7 +54,9 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+(c.pr.draft?' draft':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+(c.pr.draft?'draft':esc(c.pr.state))+(u?'</a>':'</span>');}
  else if(c.worktree){var dir=c.worktree.split('/').pop();o+='<span class="b k wt" title="Worktree: '+esc(c.worktree)+'">'+ic('folder',12)+esc(dir.length>28?dir.slice(0,27)+'…':dir)+'</span>';}
  if(!finBox(c))o+=liveB(c);
- if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
+ if(!c.fixing)o+=reviewB(c);
+ if(c.followUp&&c.followUp.goal!==c.goalId){var fg=goalById(M,M.scope[c.project],c.followUp.goal);o+='<span class="b warn" title="Left open by the work of '+esc(fg?fg.id+': '+fg.text:c.followUp.of)+'">'+ic('flag',12)+'follow-up'+(fg?' of '+esc(fg.id):'')+'</span>';}
+ else if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
  if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
  (c.relatedCards||[]).forEach(function(r){var L=lamp(r);o+='<a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(c.project+'/'+r.id)+'" title="Related card '+esc(r.id+' '+r.title)+': '+L[0]+'">'+esc(r.id+' '+(r.title.length>19?r.title.slice(0,18)+'…':r.title))+' · '+L[0]+'</a>';});
  o+=autoMarks(c);
@@ -79,6 +83,14 @@ function lateForm(c,where){return formHere('answer',c,where)&&(!c.question||c.qu
 function planBtns(c){var d=c.planDocs,o='';if(!d)return '';
  [['plan','Plan'],['proto','Prototype']].forEach(function(x){if(d[x[0]])o+='<a class="btn sm" target="_blank" href="'+esc(d[x[0]])+'">'+x[1]+'</a>';});
  return '<div class="acts">'+o+'</div>';}
+/** Opens the file of its last review, which has every finding in full. */
+function reviewA(c,t,cls){var r=c.review;return r.href?'<a target="_blank" rel="noreferrer" class="'+cls+'" title="Open review '+r.n+' in full" href="'+esc(r.href)+'">'+t+'</a>':'<span class="'+cls+'">'+t+'</span>';}
+function reviewB(c){var r=c.review,u=r?r.followUps:0;return r?reviewA(c,ic('doc',12)+'review '+r.n+(u?' · '+u+(u===1?' follow-up':' follow-ups'):''),'b k'+(u?' warn':'')):'';}
+/** The first place by its file name; how many more there are. */
+function shortPlace(w){var p=w.split(/,\s*(?:also\s+)?/);return p[0].split('/').pop()+(p.length>1?' +'+(p.length-1):'');}
+/** The findings that its session works on, or that stopped the card. */
+function reviewBox(c,where){var r=c.review,L=where==='board'?r.open.slice(0,3):r.open,rest=r.open.length-L.length,stop=!!c.finishing,told=c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':stop?' was told to explain it and to change nothing':' was told and works on it';
+ return '<div class="q bad"><div class="who">'+ic('hand',13)+(stop?'A blocker is still open':'Review '+r.round+' of '+r.of+' sent it back')+'</div><ul class="fnd">'+L.map(function(f){return '<li><span class="b '+(f.level==='blocker'?'crit':'warn')+'">'+f.level+'</span> <b>'+esc(f.id)+'</b> <code title="'+esc(f.where)+'">'+esc(shortPlace(f.where))+'</code><span class="w">'+esc(f.what)+'</span><em>'+(stop?f.tries+(f.tries===1?' try':' tries'):'try '+f.tries+' of '+r.tries)+'</em></li>';}).join('')+(rest?'<li><em>and '+rest+' more</em></li>':'')+'</ul><p class="told">'+esc(holderName(c))+told+' · '+reviewA(c,'review '+r.n+' in full','ln')+'</p>'+(stop?'<p class="keep">Say in its tab: fix it, let this finding pass, or stop.</p>':'')+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';}
 /** What the session wants, or says. */
 function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(q){var mine=q.for==='operator';
@@ -92,10 +104,11 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
  o+=parkedHtml(c);
  if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p>'+planBtns(c)+'</div>';
- if(finBox(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
+ if(finBox(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.fault&&w&&w.kind==='finished'?w.text:c.finished.note)+'</p>'+checkHtml(c)+'</div>';
  if(c.gate&&!c.finished&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('hand',13)+'Local gate: not yet</div><p>'+esc(c.gate.text)+'</p><p class="told">'+esc(holderName(c))+' was told. The card stays here.</p></div>';
  var fx=c.fixing;
- if(fx&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+esc({pre:'Before review stopped',done:'Done stopped',review:'While it waited for you'}[fx.phase]+': '+fx.step)+'</div><p>'+esc(fx.reason)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and works on it')+' · failure '+fx.n+' of 3</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';
+ if(!c.more&&!ended(c)&&c.review&&(fx&&!c.finished&&fx.review||w&&w.kind==='workflow'&&(c.finishing||{steps:[]}).steps.some(function(s){return s.blockers;})))o+=reviewBox(c,where);
+ else if(fx&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+esc({pre:'Before review stopped',done:'Done stopped',review:'While it waited for you'}[fx.phase]+': '+fx.step)+'</div><p>'+esc(fx.reason)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and works on it')+' · failure '+fx.n+' of 3</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
  var op=c.op&&c.op.failed?c.op:null,closing=c.closing&&c.closing.failed;
  if(op||closing)o+='<div class="q bad"><div class="who">'+ic('hand',13)+(op?{reopen:'Resuming',close:'Closing',answer:'Picking',message:'Sending a message',compact:'Compacting'}[op.what]:'Closing')+' failed</div><p style="margin:0">'+esc(op?op.failed:closing)+'</p></div>';
@@ -184,12 +197,14 @@ function liveCardOf(g){return linkedTo(M,g).filter(function(c){return c.checksGo
 /** Its report; its card while there is none; and for a goal automatic mode runs, that there is no such check. */
 function goalLiveB(g){var c=liveCardOf(g),L=c&&lamp(c);
  return c?c.live?liveB(c,'goal live check'):'<a href="#" class="b k live" data-openc="'+esc(keyOf(c))+'" title="Open the card of its live check">'+ic('live',12)+'goal live check · '+(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</a>':g.run?'<span class="b" title="Automatic mode makes it when the other cards are done">no goal live check'+(g.state==='open'?' yet':'')+'</span>':'';}
+/** How many follow-ups are open: beside "Mark reached", and still there when it is. */
+function followB(g){var n=openFollowUps(M,g).length;return n?'<div class="gw" data-k="fu"><a href="#" class="b warn" data-openg="'+esc(goalKey(g))+'" title="What its work left open. Open the goal to leave, move in or drop them">'+ic('flag',12)+plural(n,'follow-up')+' open</a></div>':'';}
 function goalChip(g){var col=hz(g)[2],k=goalKey(g);
  var n=g.linked,d=g.done,done=g.state==='reached',late=g.leftOver,on=S.goal&&goalKey(S.goal)===k,all=!done&&g.allDone;
  function ga(act,label,pri){return '<button type="button" class="btn sm'+(pri?' pri':'')+'" data-gact="'+act+'" data-g="'+esc(k)+'">'+label+'</button>';}
  var acts=late?(all?ga('reach','Mark reached',1):'')+ga('carry','Carry over',!all)+ga('letgo','Let go')+(all?'':ga('reach','Mark reached')):all?ga('reach','Mark reached',1):'';
  return '<div class="goal'+(on?' on':'')+(late?' late':'')+(done?' done':'')+'" style="--c:'+col+'" data-goal="'+esc(k)+'" data-k="goal:'+esc(k)+'" draggable="'+!done+'" tabindex="0" role="button" aria-pressed="'+!!on+'" title="Click to show only its cards. Drag a card here, or drag this goal onto a card or another period."><b>'+(done?ic('check',13):'')+'<span>'+gnum(g)+esc(g.text)+'</span></b><button type="button" class="gx" data-openg="'+esc(k)+'" aria-label="Open goal '+esc(g.id)+'" title="Open it: text, dates, cards, history">'+ic('pen',13)+'</button><div class="gm">'+(goalDirty(g)?'<span class="b warn">not saved</span>':'')+goalMark(g)+'<span class="gbar"><i style="width:'+(n?Math.round(d/n*100):0)+'%"></i></span><span>'+(n?d+'/'+n+' cards':'no cards yet')+'</span><span>'+(done?'reached':goalLeft(g))+'</span>'+(g.carried?'<span class="b warn">'+ic('roll',11)+g.carried+'</span>':'')+'</div>'+
- (!late&&!done&&!n?'<div class="ga"><button type="button" class="btn sm" data-gact="plan" data-g="'+esc(k)+'" title="Creates a card in Planning for this goal. A captain writes the plan in phases.">Plan this goal</button></div>':'')+(!done&&g.run&&g.run.waitsUntil?'<div class="gm" title="Say go in Settings, to the commander or on the command line">Safer plan at '+hhmm(g.run.waitsUntil)+' without your go</div>':'')+phasesHtml(g)+whereHtml(g)+(goalLiveB(g)?'<div class="gw lv" data-k="live">'+goalLiveB(g)+'</div>':'')+
+ (!late&&!done&&!n?'<div class="ga"><button type="button" class="btn sm" data-gact="plan" data-g="'+esc(k)+'" title="Creates a card in Planning for this goal. A captain writes the plan in phases.">Plan this goal</button></div>':'')+(!done&&g.run&&g.run.waitsUntil?'<div class="gm" title="Say go in Settings, to the commander or on the command line">Safer plan at '+hhmm(g.run.waitsUntil)+' without your go</div>':'')+phasesHtml(g)+whereHtml(g)+(goalLiveB(g)?'<div class="gw lv" data-k="live">'+goalLiveB(g)+'</div>':'')+followB(g)+
  (acts?'<div class="ga">'+acts+'</div>':'')+'</div>';}
 function goalsHtml(){
  if(V.fold)return '<aside class="goals fold" data-k="goals:fold" aria-label="Goals"><button type="button" class="btn sm ghost" data-gact="fold" title="Show goals" aria-label="Show goals">»</button>'+HZ.map(function(h){var n=goalsIn(M,V.group,h[0]).length;return '<button type="button" class="rail" style="--c:'+h[2]+'" data-gact="fold" title="'+h[1]+': '+n+(n===1?' goal':' goals')+'"><i></i>'+n+'</button>';}).join('')+'<button type="button" class="btn sm ghost" data-gact="back" title="Goal history" aria-label="Goal history">'+ic('clock',15)+'</button></aside>';

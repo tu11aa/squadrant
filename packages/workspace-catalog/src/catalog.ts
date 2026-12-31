@@ -15,7 +15,7 @@ export interface Located { root: Root; rel: string; mode: "managed" | "linked"; 
 const inside = (dir: string, p: string) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 /** Resolves symlinks; for a path that does not exist, those of its nearest existing parent. */
 const real = (p: string): string => {
-  try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
+  try { return fs.realpathSync(p); } catch { /* harmless: a path that is not there yet; its parent is resolved */ return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
 };
 
 /** A root of kinds.yaml is linked wherever it is: nothing in it is ever on the delete list. */
@@ -58,7 +58,7 @@ export function freshItem(at: { location: string; project: string; mode: "manage
 
 /** A module names its files alike (result.md), so the document's own heading says what it is. */
 function headingOf(location: string): string | undefined {
-  try { return /^# +(.+?)\s*$/m.exec(fs.readFileSync(location, "utf8"))?.[1]; } catch { return undefined; }
+  try { return /^# +(.+?)\s*$/m.exec(fs.readFileSync(location, "utf8"))?.[1]; } catch { /* harmless: without a heading the file name is the title */ return undefined; }
 }
 
 function titleFrom(location: string, unit: "file" | "folder"): string {
@@ -71,7 +71,7 @@ function titleFrom(location: string, unit: "file" | "folder"): string {
 function hasFileTwin(folder: string): boolean {
   try {
     return fs.readdirSync(path.dirname(folder), { withFileTypes: true }).some((e) => e.isFile() && path.parse(e.name).name === path.basename(folder));
-  } catch { return false; } // only a title; never worth failing a scan
+  } catch { /* harmless: only a title; never worth failing a scan */ return false; }
 }
 
 function checkKind(kinds: Kinds, kind: string): void {
@@ -156,7 +156,37 @@ export function innerDocuments(ctx: Pick<Ctx, "store">, i: Item): Inner {
   if (i.unit !== "folder") return { files: [], total: 0 };
   const kept = ctx.store.getState(`inner:${i.id}`);
   if (kept) return JSON.parse(kept) as Inner;
-  try { return innerOf(listFiles(i.location)); } catch { return { files: [], total: 0 }; } // gone since
+  try { return innerOf(listFiles(i.location)); } catch { /* harmless: the folder is gone since the last scan */ return { files: [], total: 0 }; }
+}
+
+/**
+ * The entries each folder took over (scan.ts, foldIntoFolders), as they would be today, with the path of their file in the folder.
+ * Not those that were an old version or expired by then: a search left them out before, too.
+ */
+export function foldedFiles(ctx: Pick<Ctx, "store">): Map<string, { file: string; item: Item }[]> {
+  const folds = new Map<string, CatalogEvent>(), moves = new Map<string, CatalogEvent[]>(), out = new Map<string, { file: string; item: Item }[]>();
+  const past = new Set<string>();
+  for (const e of ctx.store.events()) {
+    if (e.type === "superseded" || e.type === "expired") past.add(e.item);
+    else if (e.detail.restored) past.delete(e.item);
+    else if (e.type === "deleted" && typeof e.detail.into === "string") folds.set(e.item, e);
+    else if (e.type === "moved" && typeof e.detail.from === "string") moves.set(e.item, [...(moves.get(e.item) ?? []), e]);
+  }
+  for (const [id, first] of folds) {
+    if (past.has(id)) continue;
+    const item = ctx.store.get(id)!;
+    let folder = item, location = item.location;
+    // The folder may have moved since, and a larger one may have taken it over in turn.
+    for (let fold: CatalogEvent | undefined = first; fold; fold = folds.get(folder.id)) {
+      const { seq, detail } = fold;
+      folder = ctx.store.get(detail.into as string)!;
+      const then = (moves.get(folder.id)?.find((m) => m.seq > seq)?.detail.from as string | undefined) ?? folder.location;
+      location = path.join(folder.location, path.relative(then, location));
+    }
+    if (!fs.existsSync(location)) continue;
+    out.set(folder.id, [...(out.get(folder.id) ?? []), { file: path.relative(folder.location, location), item: { ...item, location, project: folder.project } }]);
+  }
+  return out;
 }
 
 /** Registers a file, folder or URL, or updates the item already there. A path inside a folder item means that folder. */
@@ -256,37 +286,44 @@ const norm = (s: string) => s.normalize("NFC").toLowerCase();
 const TEXT_EXT = new Set([".md", ".html", ".txt", ".json", ".csv", ".yaml"]);
 const BODY_MAX = 2 * 1024 * 1024;
 
-/** inner: for a folder item found by documents in it, which ones. */
+/** inner: for a folder item found by documents in it, which ones: by their names, or by the entries they had before the folder was one document. */
 export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project?: string; feature?: string; all?: boolean; body?: boolean } = {}):
   { items: Item[]; inner: Record<string, string[]>; hidden: { superseded: number; expired: number; missing: number } } {
   const want = words.map(norm);
   const has = (text: string) => { const t = norm(text); return want.every((x) => t.includes(x)); };
+  const fits = (i: Item) => (o.kind === undefined || i.kind === o.kind) && (o.project === undefined || i.project === o.project || alsoOf(i).includes(o.project))
+    && (o.feature === undefined || featuresOf(ctx.kinds, i).includes(o.feature));
+  const fieldsOf = (i: Item) => [i.title, i.location, i.kind, i.project, ...Object.values(i.meta)].join("\n");
+  const folded = foldedFiles(ctx);
   const inner: Record<string, string[]> = {};
   const matches = (i: Item) => {
-    const fields = [i.title, i.location, i.kind, i.project, ...Object.values(i.meta)].join("\n");
-    if (has(fields)) return true;
+    const fields = fieldsOf(i), fit = fits(i);
+    if (fit && has(fields)) return true;
     if (i.missing || i.status === "deleted") return false;
     if (i.unit === "folder") {
-      const hits = innerDocuments(ctx, i).files.filter((f) => has(fields + "\n" + f));
+      const byName = fit ? innerDocuments(ctx, i).files.filter((f) => has(fields + "\n" + f)) : [];
+      const byEntry = (folded.get(i.id) ?? []).filter((f) => (fit || fits(f.item)) && has(fields + "\n" + fieldsOf(f.item))).map((f) => f.file);
+      const hits = [...new Set([...byName, ...byEntry])];
       if (hits.length) inner[i.id] = hits;
       return hits.length > 0;
     }
+    if (!fit) return false;
     try {
       return Boolean(o.body) && i.unit === "file" && i.status === "current" && (i.size ?? 0) <= BODY_MAX
         && TEXT_EXT.has(path.extname(i.location).toLowerCase()) && has(fs.readFileSync(i.location, "utf8"));
     } catch {
-      return false; // gone or unreadable since the last scan
+      return false; // harmless: gone or unreadable since the last scan
     }
   };
   // A path from before a move, in full or from the workspace root on, still finds the document.
   const asPath = words.length === 1 && words[0].includes("/") ? path.resolve(workspaceRoot(), words[0]) : null;
-  const now = asPath && movedTo(ctx, asPath), cameFrom = asPath ? movedOutOf(ctx, asPath) : new Set<string>();
+  // A file that is there and has no entry of its own is found by the folder that holds it.
+  const now = asPath && (movedTo(ctx, asPath) ?? (fs.existsSync(asPath) ? asPath : null)), cameFrom = asPath ? movedOutOf(ctx, asPath) : new Set<string>();
   const movedHere = (i: Item) => i.mode !== "url" && (cameFrom.has(i.id) || (now !== null && inside(i.location, now)));
   const items: Item[] = [];
   const hidden = { superseded: 0, expired: 0, missing: 0 };
-  for (const i of ctx.store.list({ kind: o.kind })) {
-    if (o.project !== undefined && i.project !== o.project && !alsoOf(i).includes(o.project)) continue;
-    if ((o.feature !== undefined && !featuresOf(ctx.kinds, i).includes(o.feature)) || !(matches(i) || movedHere(i))) continue;
+  for (const i of ctx.store.list()) {
+    if (!matches(i) && !(fits(i) && movedHere(i))) continue;
     if (o.all || (i.status === "current" && !i.missing)) items.push(i);
     else if (i.missing) hidden.missing++;
     else if (i.status !== "deleted" && i.status !== "current") hidden[i.status]++;

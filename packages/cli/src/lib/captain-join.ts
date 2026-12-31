@@ -32,7 +32,7 @@ export async function joinLaunchLine(j: Omit<SessionJoin, "pane"> & Partial<Pick
   });
   if (j.pane) {
     // Its tab was named by the operator's shell; from now on it is found by this name.
-    try { await cmuxLocal(["rename-tab", "--workspace", j.pane.workspaceId, "--surface", j.pane.surfaceId, "--title", sideRecordTitle(rec)]); } catch { /* the name is only for people */ }
+    try { await cmuxLocal(["rename-tab", "--workspace", j.pane.workspaceId, "--surface", j.pane.surfaceId, "--title", sideRecordTitle(rec)]); } catch { /* harmless: the name is only for people */ }
   }
   return `${LAUNCH_LINE_MARKER}${sideLaunchLine(rec, config, deps.agentCmdFactory(rec.cwd, { initPromptFile: initPath }, socket, { kind: "resume", id: rec.sessionId! }))}`;
 }

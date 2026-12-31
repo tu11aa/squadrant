@@ -161,8 +161,11 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       // blockedOnPermission and stays.
       if (ev.note === PERMISSION_ANSWERED_NOTE) {
         if (rec.state !== "blocked" || !rec.blockedOnPermission) return rec;
-        return { ...stampAttempt(base, {}, now), state: "working", question: undefined, blockedOnPermission: undefined, blockedRenudgedFor: undefined };
+        return { ...stampAttempt(base, {}, now), state: "working", question: undefined, blockedOnPermission: undefined };
       }
+      // t114: Claude Code runs side agents of its own after a turn, and their SubagentStop arrives after the
+      // Stop. It is no sign of a new turn; a real one is told by its tool calls and its own Stop.
+      if (ev.note === "subagentstop" && rec.state === "awaiting-input") return rec;
       const pendingTool = nextPendingTool(rec.pendingTool, ev, now);
       const pendingMonitor = nextPendingMonitor(rec.pendingMonitor, ev, now);
       if (isStickyAttention(rec.state)) return { ...rec, lastHeartbeat: now, lastEvent: ev.type, pendingTool, pendingMonitor };
@@ -192,15 +195,15 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       if (rec.state === "blocked") {
         const q = (ev.question ?? "").trim();
         if (ev.reason === EXPLICIT_BLOCK_REASON && q && q !== (rec.question ?? "").trim()) {
-          return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question, blockedOnPermission: undefined, blockedRenudgedFor: undefined };
+          return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question, blockedOnPermission: undefined };
         }
         // #1312: another prompt on top of a prompt is its own thing; its echo and a repeat are not.
         if (rec.blockedOnPermission && ev.permission && ev.reason !== PERMISSION_ECHO_REASON && q && q !== (rec.question ?? "").trim()) {
-          return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question, blockedRenudgedFor: undefined };
+          return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question };
         }
         return { ...rec, lastHeartbeat: now, lastEvent: ev.type };
       }
-      return { ...base, state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: ev.permission, blockedRenudgedFor: undefined };
+      return { ...base, state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: ev.permission };
     case "task.review":
       // #599: review-gate checkpoint. Not terminal — `crew send` (feedback)
       // or `crew approve` (task.done) are the only ways out.
@@ -290,7 +293,7 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       return stampAttempt(base, {}, now);  // heartbeat-only
     case "task.input.requested":
     case "task.approval.requested":
-      return { ...stampAttempt(base, {}, now), state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: undefined, blockedRenudgedFor: undefined };
+      return { ...stampAttempt(base, {}, now), state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: undefined };
     case "task.reattached":
       return stampAttempt(base, {}, now);
     case "task.first-turn.confirmed":
@@ -301,12 +304,10 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
         return { ...rec, lastEvent: "task.progress" };
       }
       return { ...rec, firstTurnConfirmedAt: now, lastEvent: ev.type };
-    case "task.stalled":
     case "task.idle":
     case "task.quiet":
     case "task.warn":
     case "task.timeout":
-    case "task.overtime":
     case "task.reconcile-failed":
       // Synthetic notify-only events; the daemon has already updated state
       // directly via the watchdog/reconcile paths (task.quiet carries no state

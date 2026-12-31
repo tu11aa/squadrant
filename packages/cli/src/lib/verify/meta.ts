@@ -20,7 +20,7 @@ export interface ParsedReport {
 
 export function parseJsonReport(raw: string): ParsedReport | null {
   let r: JsonReport;
-  try { r = JSON.parse(raw) as JsonReport; } catch { return null; }
+  try { r = JSON.parse(raw) as JsonReport; } catch { /* harmless: null says that the test run gave no result */ return null; }
   if (typeof r.numTotalTests !== "number") return null;
   const skipped = (r.numPendingTests ?? 0) + (r.numTodoTests ?? 0);
   const allSkippedFiles = (r.testResults ?? [])

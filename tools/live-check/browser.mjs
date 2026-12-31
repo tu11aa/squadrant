@@ -49,7 +49,9 @@ async function openTab(ws) {
     waiting.set(n, { method, resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
     ws.send(JSON.stringify({ id: n, method, params }));
   });
-  const tab = { send, log: [], own: "" };
+  const tab = { send, log: [], own: "", debug: { console: [], network: [] } };
+  /** Behind "Debug details" of the page: everything the tab said, 200 lines of a kind at most. */
+  const keep = (kind, line) => { const l = tab.debug[kind]; if (l.length < 200) l.push(line.slice(0, 400)); };
   const note = (kind, text) => tab.log.push({ kind, text });
   const ownUrl = (url) => url.startsWith(tab.own) || /^(data:|blob:|about:|file:)/.test(url);
   ws.onmessage = (m) => {
@@ -61,6 +63,11 @@ async function openTab(ws) {
       return;
     }
     const p = d.params;
+    if (d.method === "Runtime.exceptionThrown") keep("console", `! ${p.exceptionDetails.exception?.description ?? p.exceptionDetails.text}`);
+    else if (d.method === "Runtime.consoleAPICalled") keep("console", `${p.type === "error" ? "! " : ""}[${p.type}] ${p.args.map((a) => a.value ?? a.description).join(" ")}`);
+    else if (d.method === "Log.entryAdded") keep("console", `${p.entry.level === "error" ? "! " : ""}[${p.entry.source}] ${p.entry.text}`);
+    else if (d.method === "Network.responseReceived") keep("network", `${p.response.status >= 400 ? "! " : ""}${p.response.status} ${p.response.url.slice(0, 200)}`);
+    else if (d.method === "Network.loadingFailed" && !p.canceled) keep("network", `! ${p.errorText} ${inflight.get(p.requestId) ?? ""}`);
     if (d.method === "Runtime.exceptionThrown") note("error", p.exceptionDetails.exception?.description ?? p.exceptionDetails.text);
     else if (d.method === "Runtime.consoleAPICalled" && p.type === "error") note("error", p.args.map((a) => a.value ?? a.description).join(" "));
     else if (d.method === "Log.entryAdded") {
@@ -191,6 +198,7 @@ export const GENERAL = `(() => {
     if (lineCount(rects) > 1) { badge.scrollIntoView({ block: "center" }); out.push({ check: "gen-wrap", found: name(badge) + ' "' + badge.innerText.trim().replace(/\\s+/g, " ") + '"' + (cut ? " breaks inside the word " + cut : " wraps onto a second line") }); break; }
   }
   for (const e of document.querySelectorAll(".facts dd, .need .n, .need .l, .row .t, .dc .t, td, .kbg, .proj, #totals"))
-    if (vis(e.parentElement) && !e.innerText.trim() && !e.querySelector("[data-ph]")) { out.push({ check: "gen-blank", found: "an empty " + name(e) }); break; }
+    // checkVisibility: the cells of a folded part still have a size, and no text.
+    if (vis(e.parentElement) && e.parentElement.checkVisibility() && !e.innerText.trim() && !e.querySelector("[data-ph]")) { out.push({ check: "gen-blank", found: "an empty " + name(e) }); break; }
   return out;
 })()`;

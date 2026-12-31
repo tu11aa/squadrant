@@ -26,16 +26,24 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
     reviews: [{ state: "passed", by: "claude opus" }] as (PlanReviewResult | string)[], reviewed: [] as string[],
     /** The live check of a goal is played too, unless a test does it itself. */
     playLive: true, live: [] as string[],
+    /** t58: GitHub's tickets as they were changed, and what fails there; the build that runs here; how full the machine is. */
+    issues: [] as string[], issueFails: undefined as string | undefined, refuses: undefined as string | undefined, running: undefined as string | undefined, load: 1, open: true,
   };
+  const gh = (says: string, answer = "") => { if (s.issueFails || (s.refuses && says.includes(s.refuses))) throw new Error(s.issueFails ?? "could not resolve to an issue"); s.issues.push(says); return answer; };
   const host = {
     start: async (_p: string, t: string) => { (card(t).checksGoal ? s.live : s.starts).push(t); },
     planReviewCommand: (_p: string, t: string) => { s.reviewed.push(t); const r = s.reviews.length > 1 ? s.reviews.shift()! : s.reviews[0]; return typeof r === "string" ? r : `echo '${JSON.stringify({ planReview: r })}'`; }, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
     resume: async (p: string, t: string) => { s.activity[taskPaneKey(p, t)] = "busy"; }, deliver: async (_p: string, t: string, _f: string, m: string) => { s.sent.push(`${t}: ${m}`); },
     end: async (p: string, t: string) => { s.activity[taskPaneKey(p, t)] = "ended"; return "Closed"; }, prState: async () => undefined, prOf: async () => undefined, prFacts: async () => undefined,
+    canOpen: async () => s.open, load: () => ({ load: s.load, cores: 8 }), builds: () => (s.running ? { installed: s.running, running: s.running } : undefined),
+    issues: () => ({
+      home: async () => "https://github.com/o/r", create: async (title: string, body: string) => gh(`create ${title}\n${body}`, `https://github.com/o/r/issues/${s.issues.length + 100}`),
+      comment: async (url: string, body: string) => { gh(`comment ${url} ${body}`); }, close: async (url: string, body: string) => { gh(`close ${url} ${body}`); }, reopen: async (url: string, body: string) => { gh(`reopen ${url} ${body}`); },
+    }),
   } as unknown as PlannerHost;
   const config = { projects: { alpha: { path: root, captainName: "c", commander: true } }, defaults: { planner: { automatic: o } } } as unknown as SquadrantConfig;
   const make = () => createPlanner({
-    stateRoot: join(dir, "state"), docsRoot: join(dir, "docs"), config: () => config, now: () => s.now, log: () => {}, crew: (_p, id) => s.crews[id],
+    stateRoot: join(dir, "state"), docsRoot: join(dir, "docs"), patrolReports: join(dir, "patrol"), config: () => config, now: () => s.now, log: () => {}, crew: (_p, id) => s.crews[id],
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.now } : undefined),
     bind: () => {}, host: () => host, intoRole: () => {}, toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _i, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); }, crewTier: () => "alert_only",
     power: { can: true, keep: (on) => { s.awake = on; }, read: async () => s.battery },
@@ -47,7 +55,7 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
   const tick = async (ms = 1000) => {
     s.now += ms; w.planner.tick(); await new Promise((r) => setTimeout(r, 3));
     for (const id of s.playLive ? s.live.filter((l) => !card(l).holder) : []) {
-      const evidence = join(dir, `live-${id}`); mkdirSync(evidence);
+      const evidence = join(dir, `live-${id}`); mkdirSync(evidence); writeFileSync(join(evidence, "review.html"), "<p>seen</p>");
       w.planner.holder("alpha", id, { role: "captain", name: id, side: id, agent: "claude", sessionId: `s-${id}`, cwd: root });
       await w.planner.door("alpha", { type: "report.finished", id, note: "every line holds", liveCheck: evidence }, cap(id));
     }
@@ -78,6 +86,6 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
     }
   };
   const on = () => act({ type: "mode.set", mode: "automatic" });
-  return { dir, s, w, make, act, card, run, tick, until, cap, up, report, events, goals, on, yaml };
+  return { dir, root, git, config, s, w, make, act, card, run, tick, until, cap, up, report, events, goals, on, yaml };
 }
 

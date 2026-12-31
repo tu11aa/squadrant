@@ -111,7 +111,7 @@ export interface SquadrantdOpts {
 
 export function defaultIsPidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
-  catch (e: any) { return e?.code === "EPERM"; } // EPERM = alive but not ours; ESRCH = dead
+  catch (e: any) { /* harmless: EPERM: alive but not ours; anything else: the process is gone */ return e?.code === "EPERM"; }
 }
 
 // ── Shared state bag ──────────────────────────────────────────────────────────
@@ -184,6 +184,8 @@ export interface DaemonContext {
   captainChannelMode?: () => import("../control-channel.js").ControlChannelMode;
   /** #1246: the in-session plugin module route. Absent ⇒ typed path only. */
   plugin?: import("../plugin-control/types.js").PluginRoute;
+  /** t104: a Claude session of this pane started, so its module has to say hello. */
+  expectPluginHello?: (paneKey: string, project: string) => void;
   /** #786: per-agent captain channels (claude peer / opencode http). When absent,
    *  behaviour is exactly as before: `captainChannel` only. */
   captainChannels?: Record<string, import("../control-channel.js").ControlChannel>;
@@ -211,6 +213,8 @@ export interface DaemonContext {
   requestCrewCompact?: (project: string, crew: string, keep?: string) => Promise<{ queued: true; agent: string; joined: boolean }>;
   /** #1051: true while a crew compact is queued or running — `crew send` waits for it to clear. */
   crewCompactHolds?: (project: string, crew: string) => boolean;
+  /** t86: compact an idle crew through its module, without a notice; resolves with the reason when it did not happen. */
+  compactCrewNow?: (project: string, taskId: string, keep: string) => Promise<string | undefined>;
   /** #1089: PreCompact(manual) fired in this crew's session. */
   crewCompactBegin?: (project: string, taskId: string) => void;
   /** #1051: SessionStart(source=compact) reached this crew's session — end the hold. */

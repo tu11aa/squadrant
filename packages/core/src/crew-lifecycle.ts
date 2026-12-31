@@ -3,6 +3,7 @@
 // packages other than cli and testable with an injected exec function.
 
 import { exec as nodeExec } from "node:child_process";
+import { reportFault } from "@squadrant/shared";
 
 type ExecFn = (
   cmd: string,
@@ -44,11 +45,11 @@ export async function reapCrewChildren(
     }
     if (pids.length === 0) return;
     for (const pid of pids) {
-      try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+      try { process.kill(pid, "SIGTERM"); } catch { /* harmless: the process is gone already */ }
     }
     await new Promise<void>((r) => setTimeout(r, graceMs));
     for (const pid of pids) {
-      try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+      try { process.kill(pid, "SIGKILL"); } catch { /* harmless: the process is gone already */ }
     }
-  } catch { /* best-effort */ }
+  } catch (error) { reportFault({ area: "crews", what: "the processes of a closed crew could not be looked for", error }); }
 }

@@ -11,6 +11,7 @@ etc.). Those live in the host (`squadrantd.ts`).
 | `start.ts` | `startDaemon(ctx, opts, pkgVersion)` — wires all factories, runs boot recovery, starts timers, returns `DaemonHandle` |
 | `context.ts` | `DaemonContext` shared state bag + `buildContext(opts)` + `SquadrantdOpts` type |
 | `attach.ts` | `createAttach(ctx)` — broadcast fan-out + gate-promotion timers |
+| `tab-input.ts` | `createTabInput(ctx)` — lines typed in a crew's tab: receipts, and the end of the tabs at a stop |
 | `probes.ts` | `createProbes(ctx)` — daemon-direct surface-liveness probes |
 | `delivery.ts` | `createDelivery(ctx, ...)` — mailbox append + daemon-direct captain delivery loop (#332) |
 | `gates.ts` | `createGateResolver(ctx)` — routes captain approve/deny to the owning driver |
@@ -31,7 +32,7 @@ const handle = startDaemon(ctx, opts, pkgVersion);
 - `../daemon.ts` (`createDaemon`) — state machine
 - `../protocol.ts` — IPC framing
 - `../mailbox.ts` — mailbox I/O
-- `../liveness.ts` — health assembly
+- `health.ts` in `@squadrant/patrol` — health assembly
 - `../snapshot.ts` — dashboard snapshot assembly
 - `@squadrant/shared` — types, config, constants
 

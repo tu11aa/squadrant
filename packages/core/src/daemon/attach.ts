@@ -24,7 +24,7 @@ export function createAttach(ctx: DaemonContext): AttachHandlers {
     if (!conns) return;
     const wire = encodeFrame(f);
     for (const conn of conns) {
-      try { conn.write(wire); } catch { /* client gone; onAttachClose will clean up */ }
+      try { conn.write(wire); } catch { /* harmless: client gone; onAttachClose will clean up */ }
     }
   }
 
@@ -53,7 +53,7 @@ export function createAttach(ctx: DaemonContext): AttachHandlers {
       if (attachConns.get(taskId)?.size) return;
       const rec = store.listAll().find((r) => r.id === taskId);
       if (!rec) return;
-      const gate: Gate = makeGate({ taskId, kind, question, now: Date.now(), mkId: () => randomUUID() });
+      const gate: Gate = makeGate({ taskId, requestId, kind, question, now: Date.now(), mkId: () => randomUUID() });
       const gates = [...(rec.gates ?? []), gate];
       store.put({ ...rec, gates });
       broadcast(taskId, { type: "gate-promoted", taskId, gateId: gate.gateId });

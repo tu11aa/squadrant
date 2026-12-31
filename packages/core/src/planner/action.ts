@@ -35,7 +35,7 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.close-session": { id: "string" },
   "task.link": { id: "string", goal: "nullable" },
   "task.due": { id: "string", due: "nullable-day" },
-  "report.plan-ready": { id: "string", note: "text", "path?": "string", "proto?": "string", "handoff?": "text" },
+  "report.plan-ready": { id: "string", note: "text", "path?": "string", "proto?": "string", "handoff?": "text", "safe?": "text", "danger?": "text" },
   "task.park": { id: "string", reason: "text" },
   "task.tell": { id: "string", text: "text" },
   "patrol.run": {},

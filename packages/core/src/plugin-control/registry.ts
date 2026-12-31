@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PluginControlMode } from "@squadrant/shared";
+import { reportFault, type PluginControlMode } from "@squadrant/shared";
 import {
   ANSWERING_WINDOW_MS,
   MAX_COMPACT_INSTRUCTIONS,
@@ -20,8 +20,11 @@ import {
   type PluginResult,
   type PluginRoute,
   type PluginTarget,
+  type PluginToolReply,
+  type PluginToolSignal,
   type PluginVerb,
 } from "./types.js";
+import type { ToolSignals } from "./tools.js";
 
 export class UnknownSession extends Error {
   constructor() {
@@ -38,6 +41,7 @@ export class BadRequest extends Error {
 }
 
 export interface PluginRegistryDeps {
+  tools?: Pick<ToolSignals, "hello" | "signal">;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
@@ -64,6 +68,9 @@ export type PluginRegistry = PluginRoute & {
   ack(session: string, id: string): { ok: true } | { withdrawn: true };
   result(session: string, id: string, r: PluginResult): void;
   event(session: string, body: PluginEvent): Promise<PluginEventReply>;
+  tool(session: string, body: PluginToolSignal): Promise<PluginToolReply>;
+  /** Does the module of this session still poll? */
+  isLive(session: string): boolean;
   close(): void;
 };
 
@@ -163,6 +170,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
         }
       }
       sessions.set(session, { hello: h, queue: [] });
+      deps.tools?.hello(session, h);
       if (h.role === "captain" && h.project && deps.threads) {
         // A thread-dir error must not fail the hello: that would turn off all plugin control for the captain.
         try {
@@ -212,6 +220,8 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       t.timer = setTimer(() => {
         t.state = "done";
         requests.delete(id);
+        const hello = sessions.get(t.session)?.hello;
+        reportFault({ area: "plugin-control", what: `a request was picked up in a Claude session and never answered: ${t.verb}`, ...(hello?.project ? { project: hello.project } : {}) });
         t.settleResult?.({ status: "failed", reason: "no result from the module within 10 min" });
       }, RESULT_TIMEOUT_MS);
       const dropped = new Promise<string>((resolve) => {
@@ -289,6 +299,16 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       return out;
     },
 
+    async tool(handle, body) {
+      const s = getSession(handle);
+      return deps.tools ? deps.tools.signal(handle, s.hello, body) : { ok: false, reason: "no tool signals here" };
+    },
+
+    isLive: (handle) => {
+      const s = sessions.get(handle);
+      return s !== undefined && live(s);
+    },
+
     async event(handle, body) {
       const s = getSession(handle);
       const b = body as Record<string, unknown>;
@@ -329,6 +349,11 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
           ...(kind === "thread.park" ? { decision: text } : { reason: text }),
           isNewest: newest({ role: "captain", project })?.handle === handle,
         });
+      } else if (b.kind === "fault") {
+        if (typeof b.what !== "string" || b.what === "") throw new BadRequest("what must be a non-empty string");
+        const e = b.error as { name?: unknown; message?: unknown; stack?: unknown } | undefined;
+        const error = e && typeof e.message === "string" ? Object.assign(new Error(e.message), { name: String(e.name ?? "Error"), stack: typeof e.stack === "string" ? e.stack : "" }) : undefined;
+        reportFault({ area: "plugin-control", what: `in a Claude session (${s.hello.role}): ${b.what}`, ...(error ? { error } : {}), ...(s.hello.project ? { project: s.hello.project } : {}) });
       } else {
         throw new BadRequest("unknown event kind");
       }

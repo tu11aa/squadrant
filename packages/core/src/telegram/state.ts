@@ -2,7 +2,7 @@
 // registry. Synchronous JSON in stateRoot/telegram-state.json.
 import fs from "node:fs";
 import path from "node:path";
-import { readConfigFileSync, writeConfigFileSync } from "@squadrant/shared";
+import { reportDamaged, readConfigFileSync, writeConfigFileSync } from "@squadrant/shared";
 
 /** One outstanding "the captain should reply" expectation (#838/#839). Persisted
  *  so a daemon restart can resume/clear the typing keep-alive and the watchdog. */
@@ -55,7 +55,8 @@ export function loadState(stateRoot: string): TelegramState {
     if (typeof data.lastUserId === "number") result.lastUserId = data.lastUserId;
     if (data.pending && Object.keys(data.pending).length > 0) result.pending = data.pending;
     return result;
-  } catch {
+  } catch (e) {
+    reportDamaged("telegram", statePath(stateRoot), e, { stateRoot });
     return { offset: 0, topics: {}, notify: {} };
   }
 }

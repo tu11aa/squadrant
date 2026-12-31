@@ -8,10 +8,12 @@ import type { PaneRef } from "@squadrant/shared";
 export interface AgentDriver {
   dispatch: (rec: any) => Promise<void>;
   reattach: (rec: any) => Promise<void>;
-  say: (taskId: string, text: string) => Promise<void>;
+  /** Resolves when the whole turn is over; `onTaken` runs when the agent accepted the text. */
+  say: (taskId: string, text: string, onTaken?: () => void) => Promise<void>;
   steer: (taskId: string, text: string) => Promise<void>;
   interrupt: (taskId: string) => Promise<void>;
-  answer: (taskId: string, payload: unknown) => Promise<void>;
+  /** `requestId`: the request this answers; refused when it is no longer the open one. */
+  answer: (taskId: string, payload: unknown, requestId?: number) => Promise<void>;
   close: (taskId: string) => Promise<void>;
   /** Tear down any long-lived child process (e.g. codex app-server) on daemon stop. */
   stop?: () => void;

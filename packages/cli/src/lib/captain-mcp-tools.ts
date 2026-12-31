@@ -17,7 +17,7 @@ import { runPing, formatPingResult } from "../commands/ping.js";
 import { runDispatch, formatDispatchResult } from "../commands/dispatch.js";
 import { runCaptainCompact, compactQueuedLine } from "../commands/captain.js";
 import { projectStatusRows } from "../commands/status.js";
-import { queryHealth } from "../commands/health-view.js";
+import { queryHealth } from "./query-health.js";
 import { runRulesSearch, renderSearch } from "../commands/rules.js";
 import { tailLines } from "../commands/crew-output.js";
 import { commanderOn } from "./planner-client.js";

@@ -38,10 +38,16 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
   switch (m.kind) {
     // ── Patrol's run: what only the daemon knows, and what it found (checked here again before a repair) ──
     case "patrol-facts": return p.patrolFacts();
+    case "patrol-quiet": return { steps: p.runningSteps() };
     case "patrol-findings": {
       if (!Array.isArray(m.findings)) throw new Error("patrol-findings: 'findings' must be a list");
       return p.patrolFindings(m.findings as Parameters<typeof p.patrolFindings>[0], m.facts as Parameters<typeof p.patrolFindings>[1]);
     }
+    // ── healing: what a healer reports, and who asks for one ──
+    case "patrol-cause": return p.heal.cause(text(m, "project"), m.by, { fault: text(m, "fault"), is: text(m, "is"), title: text(m, "title"), text: text(m, "text"), commit: optional(m, "commit") });
+    case "patrol-same": return p.heal.same(text(m, "project"), m.by, { fault: text(m, "fault"), as: text(m, "as") });
+    case "patrol-heal": return p.heal.next(m.by, text(m, "fault"));
+    case "patrol-tell": return p.heal.tell(text(m, "project"), m.by, text(m, "text"));
     case "planner-board": {
       if (m.projects !== undefined && !(Array.isArray(m.projects) && m.projects.every((x) => typeof x === "string"))) throw new Error("planner-board: 'projects' must be a list of names");
       return p.board(m.projects as string[] | undefined);

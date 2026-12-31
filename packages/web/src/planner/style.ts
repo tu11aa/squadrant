@@ -78,6 +78,7 @@ a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .steps .fail em.who{border-color:var(--crit);color:var(--crit)}
 .runh{margin:9px 0 -3px;font-size:11.5px;font-weight:650;color:var(--ink2)}
 .b.k.pr.draft{border-style:dashed}
+.fnd{list-style:none;margin:4px 0 7px;padding:0;display:grid;gap:7px}.fnd li{overflow-wrap:anywhere}.fnd code{font-size:11.5px}.fnd .w{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.fnd em{font-style:normal;font-size:11.5px;color:var(--ink2)}.q .ln{color:inherit}
 .q .told{font-size:11.5px;color:var(--ink2);margin:0}
 .keep{font-size:12px;font-weight:650;margin:6px 0 0;color:var(--good-text)}
 .kbar i.review{background:var(--f-records)}
@@ -156,6 +157,7 @@ a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 /* One colour per kind, so the badges of a card are told apart at a glance. */
 .b.k{--c:var(--ink3);border-color:transparent;background:color-mix(in srgb,var(--c) 15%,transparent);color:color-mix(in srgb,var(--c) 65%,var(--ink));font-weight:600}
 .b.k.ticket{--c:#2f7de1}.b.k.ticket.closed{--c:var(--ink3)}.b.k.wt{--c:#0f9488}.b.k.live{--c:#0b8a5f}.b.k.live.old{--c:#b7791f}.b.k.hard{--c:#d6336c}
+.b.k.patrol{--c:#8b7be8}
 .b.k.pr.open{--c:#1f9d4d}.b.k.pr.merged{--c:#8250df}.b.k.pr.closed{--c:#cf222e}
 .q{margin:9px 0 0;border-radius:10px;background:color-mix(in srgb,var(--warn) 14%,var(--s1));padding:8px 9px;font-size:13px}
 .q .who{font-size:11.5px;color:var(--warn-text);font-weight:650;display:flex;gap:5px;align-items:center;margin-bottom:2px}

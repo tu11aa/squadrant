@@ -2,9 +2,10 @@
 // Everything that is missing is named at once, so that a session does not find out one thing per try.
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { SQUADRANT_GENERATED_PATHS, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy } from "@squadrant/shared";
 import { evidenceVerdict } from "../evidence-gate.js";
+import { headline, Refused } from "./refused.js";
 
 /** The pull request of a branch as GitHub shows it now. */
 export interface PrFacts { url: string; state: "open" | "merged" | "closed"; head: string; ci: "green" | "red" | "running" | "none" }
@@ -39,7 +40,7 @@ const uncommitted = async (cwd: string): Promise<string[] | undefined> =>
   (await git(cwd, "status", "--porcelain", "--untracked-files=all"))?.split("\n").filter((l) => l && !(l.startsWith("??") && SQUADRANT_GENERATED_PATHS.includes(l.slice(3))));
 
 const SHARED = ["develop", "main", "master"];
-const remoteDefault = async (cwd: string) => (await git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"))?.replace(/^origin\//, "");
+export const defaultBranch = async (cwd: string) => (await git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"))?.replace(/^origin\//, "");
 
 /**
  * The branch the work goes into: the one that is named (`done.yaml`, then the repo's verify file), else the shared
@@ -54,15 +55,17 @@ async function baseOf(cwd: string, named?: string): Promise<{ name?: string; ahe
     return undefined;
   };
   if (named) return ahead(named);
-  try { const b = (JSON.parse(readFileSync(join(cwd, ".squadrant", "verify.json"), "utf-8")) as { base?: unknown }).base; if (typeof b === "string" && b) { const hit = await ahead(b); if (hit) return hit; } } catch { /* none */ }
-  const all = await Promise.all([...new Set([await remoteDefault(cwd), ...SHARED].filter((x): x is string => !!x))].map(ahead));
+  try { const b = (JSON.parse(readFileSync(join(cwd, ".squadrant", "verify.json"), "utf-8")) as { base?: unknown }).base; if (typeof b === "string" && b) { const hit = await ahead(b); if (hit) return hit; } } catch { /* harmless: a repository without this file names no base */ }
+  const all = await Promise.all([...new Set([await defaultBranch(cwd), ...SHARED].filter((x): x is string => !!x))].map(ahead));
   const [near, next] = all.filter((x) => !!x).sort((a, b) => a.ahead - b.ahead);
   return near && next?.ahead === near.ahead ? { ahead: near.ahead } : near;
 }
 
 /** Is this a branch that others work from? Nothing is ever pushed from it by a task. */
-const shared = async (cwd: string, branch: string, base?: string) => branch === base || SHARED.includes(branch) || branch === await remoteDefault(cwd);
+const shared = async (cwd: string, branch: string, base?: string) => branch === base || SHARED.includes(branch) || branch === await defaultBranch(cwd);
 
+/** Says nothing about the work. */
+export const UNREAD = "git could not read it";
 /**
  * Why the branch is not what was checked any more, or undefined when it still is. `commits`: a step for the session
  * came before, which may commit; everything else must still hold.
@@ -75,7 +78,7 @@ export async function movedSince(c: PlannerCheck, o: { commits?: boolean } = {})
   if (branch !== c.branch) return `it is on the branch ${branch}, and ${c.branch} was checked`;
   if (!o.commits && (await git(c.cwd, "rev-parse", "HEAD")) !== c.sha) return `there are other commits than the checked one (${c.sha?.slice(0, 8)})`;
   const files = await uncommitted(c.cwd);
-  return !files ? "git could not read it" : files.length ? "it has files that are not committed" : undefined;
+  return !files ? UNREAD : files.length ? "it has files that are not committed" : undefined;
 }
 
 /** #1318: is there work that the check did not see? Git that cannot be read says nothing. */
@@ -113,33 +116,54 @@ export function conflictSays(base: string, c: Conflict): string {
 export const howToMerge = (c: Conflict): string =>
   `Merge the base into your branch (${c.ref.startsWith("origin/") ? "git fetch origin && " : ""}git merge ${c.ref}), solve the conflicts, commit, and run verify again. Never rebase and never force a push.`;
 
-/** When the newest thing of a live check was written: a file, or the newest file in its folder. */
+/**
+ * When the newest thing of a live check was written: a file, or the newest file in its folder. A page that is made
+ * from review.json can be made again at any time, which is no new check: it does not count.
+ */
 function writtenAt(path: string): number {
   const st = statSync(path);
   if (!st.isDirectory()) return st.mtimeMs;
-  return Math.max(st.mtimeMs, ...readdirSync(path, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => statSync(join(path, e.name)).mtimeMs));
+  const made = existsSync(join(path, "review.json"));
+  return Math.max(made ? 0 : st.mtimeMs, ...readdirSync(path, { withFileTypes: true }).filter((e) => e.isFile() && !(made && e.name === "review.html")).map((e) => statSync(join(path, e.name)).mtimeMs));
 }
 
 /** Why a report is not taken: everything that is missing, for the session and for the card. */
-export class NotFinished extends Error {
-  constructor(readonly missing: string[]) { super(`Not recorded as finished yet:\n${missing.map((m) => `- ${m}`).join("\n")}\nThen report finished again.`); }
+export class NotFinished extends Refused {
+  /** `unread`: the ones that say nothing about the work, as git or GitHub gave no answer. */
+  constructor(readonly missing: string[], readonly unread: string[] = []) { super(`Not recorded as finished yet:\n${missing.map((m) => `- ${m}`).join("\n")}\nThen report finished again.`, missing.filter((m) => !unread.includes(m)).map(headline), unread.join(" ") || undefined); }
 }
 
-const NO_LIVE_CHECK = "No live check. Run the changed product and pass the folder or report of that run as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.";
-const notThere = (path: string) => `The live check ${path} does not exist.`;
+const NO_LIVE_CHECK = "No live check. Run the changed product and pass the folder of that run, with its review.html, as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.";
+/** The template as it ships: its data block starts with this. */
+const SAMPLE = /id="data">\s*\{\s*"sample":\s*true/;
+/**
+ * t100: what the operator opens to review a live check is one page: review.html in the folder of the run, or an .html
+ * file. Undefined when it is there and filled.
+ */
+function pageMissing(path: string): string | undefined {
+  if (!existsSync(path)) return `The live check ${path} does not exist.`;
+  const folder = statSync(path).isDirectory() ? path : dirname(path), page = folder === path ? join(path, "review.html") : path;
+  const make = `Write what was checked to ${join(folder, "review.json")} (format: squadrant live-check page --help), run 'squadrant live-check page ${folder}', and pass that folder.`;
+  if (!/\.html?$/i.test(page) || !existsSync(page)) return `No review page: ${path} ${folder === path ? "has no review.html" : "is no page"}. ${make}`;
+  if (SAMPLE.test(readFileSync(page, "utf-8"))) return `The review page is the unfilled sample: ${page}. ${make}`;
+  const json = join(folder, "review.json");
+  if (folder === path && existsSync(json) && statSync(json).mtimeMs > statSync(page).mtimeMs + 1000) return `The review page is older than what was checked: ${json} was changed after ${page} was made. Run 'squadrant live-check page ${folder}' again.`;
+  return undefined;
+}
 
 export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const { claim } = i;
   const cwd = claim.worktree ? resolve(claim.worktree) : i.cwd ?? i.root;
   if (i.checksGoal) {
     const path = claim.liveCheck && resolve(cwd, claim.liveCheck);
-    if (path && !existsSync(path)) throw new NotFinished([notThere(path)]);
+    const missing = path && pageMissing(path);
+    if (missing) throw new NotFinished([missing]);
     if (!path && !claim.noLiveCheck) throw new NotFinished([NO_LIVE_CHECK]);
     return { at: i.now, code: false, cwd, ...(path ? { liveCheck: path } : { noLiveCheck: claim.noLiveCheck }) };
   }
   if (claim.worktree) {
     const [mine, its] = await Promise.all([i.root, cwd].map((d) => git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")));
-    if (!its || its !== mine) throw new Error(`refused: ${cwd} is no worktree of this project`);
+    if (!its || its !== mine) throw new Refused(`refused: ${cwd} is no worktree of this project`, ["It is no worktree of this project"]);
   }
   const top = existsSync(cwd) ? await git(cwd, "rev-parse", "--show-toplevel") : undefined;
   const sha = top && await git(top, "rev-parse", "HEAD");
@@ -152,8 +176,9 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const ahead = base ? base.ahead : 1;
   if (own ? !ahead && !files?.length : !ahead || onShared) return { at: i.now, code: false, cwd: top, ...(own ? { sha } : {}) };
 
-  const missing: string[] = [];
-  if (!files) missing.push("git could not read the worktree.");
+  const missing: string[] = [], unread: string[] = [];
+  const noAnswer = (says: string) => { missing.push(says); unread.push(says); };
+  if (!files) noAnswer("git could not read the worktree.");
   else if (files.length) { const n = files.length; missing.push(`${n} file${n === 1 ? " is" : "s are"} not committed. Commit the work, or remove what does not belong to it.`); }
 
   if (detached) missing.push("The work is on no branch. Put it on a branch of its own.");
@@ -172,7 +197,8 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   if (!i.child) {
     if (claim.liveCheck) {
       const path = resolve(top, claim.liveCheck);
-      if (!existsSync(path)) missing.push(notThere(path));
+      const why = pageMissing(path);
+      if (why) missing.push(why);
       else {
         check.liveCheck = path;
         const committed = Number(await git(top, "log", "-1", "--format=%ct")) * 1000;
@@ -182,7 +208,7 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
     else missing.push(NO_LIVE_CHECK);
 
     let pr: PrFacts | undefined;
-    try { pr = await i.prOf(top); } catch (e) { if (!i.pre) missing.push(`${(e as Error).message}. Try again in a moment.`); }
+    try { pr = await i.prOf(top); } catch (e) { if (!i.pre) noAnswer(`${(e as Error).message}. Try again in a moment.`); }
     const open = pr?.state === "open" ? pr : undefined;
     const current = open?.head === sha;
     if (i.pre) { /* its steps push this commit and wait for the checks */ }
@@ -194,11 +220,11 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
     if (claim.prText) {
       const path = resolve(top, claim.prText);
       let title = "";
-      try { title = readFileSync(path, "utf-8").split("\n")[0].trim(); } catch { missing.push(`The pull request text ${path} cannot be read.`); }
+      try { title = readFileSync(path, "utf-8").split("\n")[0].trim(); } catch { /* harmless: the refusal says it to the session */ missing.push(`The pull request text ${path} cannot be read.`); }
       if (title) check.prText = path;
       else if (existsSync(path)) missing.push(`The pull request text ${path} has no title in its first line.`);
     } else if (i.workflow && !open && !(pr?.state === "merged" && pr.head === sha)) missing.push("No text for the pull request. Write a file with the title in the first line and the body below it, outside the worktree, and pass it as prText. Other people may read it.");
   }
-  if (missing.length) throw new NotFinished(missing);
+  if (missing.length) throw new NotFinished(missing, unread);
   return check;
 }

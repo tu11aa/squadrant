@@ -5,15 +5,18 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 
-// Template paths read by `init` (hub), relative to the package root. `projects add` no longer
+// Template paths read by `init` (hub) and the test slots, relative to the package root. `projects add` no longer
 // scaffolds a spoke (#983).
 const REQUIRED = [
   "obsidian/hub/dashboard.md",
   "obsidian/hub/templates/project-summary.md",
+  "shims/_shim",
+  "shims/slot.mjs",
+  "dist/hook.js",
 ];
 
 describe("npm package contents", () => {
-  it("ships the hub templates read by init", () => {
+  it("ships the hub templates read by init and the shims", () => {
     const out = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
       cwd: repoRoot,
       encoding: "utf-8",

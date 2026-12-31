@@ -2,14 +2,19 @@
 // the new lines of the daemon log. Each file is read from where the last run stopped.
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { notAFault } from "./rules.js";
-import { patrolInbox, type FaultArea, type FaultEntry } from "@squadrant/shared";
+import type { Refusal } from "./refusals.js";
+import { isAway, notAFault, outsideAway } from "./rules.js";
+import { patrolInbox, reportDamaged, type FaultArea, type FaultEntry, type PlannerEvent } from "@squadrant/shared";
 
 /** By file: which file it was (a rotated log is another one) and the byte the next run starts at. */
 export type Cursors = Record<string, { ino: number; at: number }>;
 export interface Seen { entry: FaultEntry; lines?: string[]; version?: string }
 export interface Collected {
   seen: Seen[];
+  /** A gate or a step that did its job and said no to the work: its session solves that. */
+  refusals: Refusal[];
+  /** New log lines that say nothing of a failure; they are counted (repeats.ts). */
+  plain: { at: number; text: string; line: string; area: FaultArea }[];
   cursors: Cursors;
   /** Call when the records are written: only then the inbox is emptied. */
   done(): void;
@@ -19,36 +24,49 @@ export interface Collected {
 const MAX_BYTES = 1024 * 1024;
 const MAX_LOG_FAULTS = 200;
 
-const PLANNER_FAILURES: Record<string, { area: FaultArea; first?: true }> = {
-  "workflow.failed": { area: "done-steps", first: true },
-  "workflow.sent-back": { area: "done-steps", first: true },
+const PLANNER_FAILURES: Partial<Record<PlannerEvent["kind"], { area: FaultArea; first?: true }>> = {
   // Only a review that gave no answer.
   "plan.reviewed": { area: "done-steps", first: true },
   "setup.failed": { area: "planner", first: true },
   "session.failed": { area: "planner", first: true },
   "chat.failed": { area: "messages", first: true },
   "message.not-delivered": { area: "messages", first: true },
-  // The local gate saying no is mostly a red test of the task, so it takes three.
-  "report.refused": { area: "done-steps" },
   "session.close-failed": { area: "planner" },
 };
 
-/** A step that did its job and said no to the work: findings, a conflict, red checks. Its session solves that. */
-export const WORK_SAID_NO = /Review failed\b.*?, \d+ findings?\b|not mergeable|merge conflict|CONFLICT \(|other commits than the checked one|no pull request yet|checks were not successful|\btests? failed\b/;
+/**
+ * A step, the local gate or a card that stands still (t81). The daemon says on the event what broke by itself; that is a
+ * fault although the session goes on. A step or gate that only said no is none. Steps that stopped leave a card that
+ * waits for a person, and so does automatic mode when it parks one; a park at a stopped step is listed by the step.
+ */
+function stands(e: PlannerEvent): { area: FaultArea; what: string; lines?: string[]; asked?: true } | undefined {
+  switch (e.kind) {
+    case "workflow.failed": return e.decision ? undefined : { area: "done-steps", what: `a card is stuck: ${e.step ?? "a step"} did not pass`, lines: [`card ${e.task}: ${e.text}`], asked: true };
+    case "workflow.sent-back": return e.broke && !isAway(e.broke) ? { area: "done-steps", what: `${e.step ? `${e.step} failed` : "A step failed"}: ${e.broke}` } : undefined;
+    case "report.refused": return e.broke && !isAway(e.broke) ? { area: "done-steps", what: `The local gate could not check the work: ${e.broke}` } : undefined;
+    // What a patrol parks is in the list as hanging.
+    case "task.parked": return e.by.via === "automatic" && !e.step ? { area: "planner", what: `a card was parked: ${e.text.replace(/^Parked: /, "").slice(0, 200)}`, asked: true } : undefined;
+    default: return undefined;
+  }
+}
 
 const LOG_FAILURE = /\b(?:error|failed|failure|exception|crash(?:ed)?|TypeError|ReferenceError|EACCES|EPERM|ENOENT|EADDRINUSE)\b/i;
 /** Lines that say "error" and are none: waits of the delivery, what the crash handler reports itself, stack frames. */
 const LOG_HARMLESS = /\bdefer(?:red|s|ring)?\b|\bheld\b|\bdraft\b|uncaughtException|unhandledRejection|^\s+at /i;
 /** A crew that never came up is reported where it is started. */
 const REPORTED = /agent '[^']*' did not start in the crew pane/;
-/** The same words for a step that broke, whether it was sent back or stopped, and whoever was told. */
-const stepWords = (text: string) => text.replace(/^(?:Before review|Done|While it waited for you): /, "").replace(/\. (?:captain|crew|session) "[^"]*" was told \(failure \d+ of \d+\)$/, "");
 /** Lines about a failure that comes as an event or a report as well, or that is tried again. */
 const LOG_TWICE = [
   /planner: [^\s/]+\/t\d+ ".*": .+ failed\. /,
   /planner: reopening \S+ failed \(.*\); trying again/,
   /planner: the commander of \S+ was not told what the patrol found/,
   /mailbox append failed project=/,
+  /plugin-control: (?:unexpected|cannot listen on) /,
+  /telegram (?:outbound|raw push) failed project=/,
+  /captain-restart \S+: FAILED/,
+  /router service start failed: /,
+  /dashboard: stopped \(/,
+  /workspace reconcile failed \(exit /,
 ];
 /** Whole shapes that are no fault of ours: a delivery that worked, a notice that says what failed, a pane showing an error. */
 const LOG_NOT_OURS = [
@@ -61,20 +79,21 @@ const LOG_AREAS: [RegExp, FaultArea][] = [
   [/plugin.?control/i, "plugin-control"], [/mailbox|deliver/i, "messages"], [/knowledge|bridge/i, "knowledge"],
   [/dashboard/i, "dashboard"], [/cmux/i, "cmux"], [/config/i, "config"], [/workspace|catalog/i, "documents"],
 ];
-const LOG_LINE = /^\[squadrantd\] (\d{4}-\d\d-\d\dT[\d:.]+Z) (.*)$/;
+const LOG_LINE = /^\[squadrant(?:d|-cli)\] (\d{4}-\d\d-\d\dT[\d:.]+Z) (.*)$/;
 
 export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cursors; now: number; version?: string }): Collected {
   // Before the first run there is history nobody asked about: start at its end.
   const first = !o.cursors;
   const cursors: Cursors = { ...o.cursors };
   const seen: Seen[] = [];
+  const refusals: Refusal[] = [];
   const read: string[] = [];
   const version = o.version ? { version: o.version } : {};
 
   /** The new complete lines of a file, and the ones before them for context. */
   function lines(file: string): { fresh: string[]; before: string[] } {
     let fd: number;
-    try { fd = openSync(file, "r"); } catch { return { fresh: [], before: [] }; }
+    try { fd = openSync(file, "r"); } catch (e) { reportDamaged("patrol", file, e, { stateRoot: o.stateRoot }); return { fresh: [], before: [] }; }
     try {
       const { size, ino } = fstatSync(fd);
       const was = cursors[file];
@@ -92,39 +111,48 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
       closeSync(fd);
     }
   }
-  const json = <T>(l: string): T | undefined => { try { return JSON.parse(l) as T; } catch { return undefined; } };
+  const json = <T>(l: string, area: FaultArea, what: string): T | undefined => {
+    try { return JSON.parse(l) as T; } catch { /* harmless: it is put into the list here, not lost */ seen.push({ entry: { at: o.now, area, what, first: true }, ...version }); return undefined; }
+  };
 
   // ── the inbox ──
   const inbox = patrolInbox(o.stateRoot);
   let names: string[] = [];
-  try { names = readdirSync(inbox).filter((n) => n.endsWith(".json")).sort(); } catch { /* nothing was reported yet */ }
+  try { names = readdirSync(inbox).filter((n) => n.endsWith(".json")).sort(); } catch { /* harmless: nothing was reported yet */ }
   for (const n of names) {
     const file = join(inbox, n);
     read.push(file);
-    const entry = json<FaultEntry>(readFileSync(file, "utf-8"));
-    if (entry?.area && entry.what) seen.push({ entry, ...version });
-    else seen.push({ entry: { at: o.now, area: "patrol", what: "a damaged report in the inbox of Patrol" }, ...version });
+    const damaged = "a damaged report in the inbox of Patrol";
+    const entry = json<FaultEntry>(readFileSync(file, "utf-8"), "patrol", damaged);
+    if (!entry) continue;
+    if (entry.area && entry.what) { if (!outsideAway(entry)) seen.push({ entry, ...version }); }
+    else seen.push({ entry: { at: o.now, area: "patrol", what: damaged }, ...version });
   }
 
   // ── the planner's failures ──
   const planner = join(o.stateRoot, "_planner");
   let projects: string[] = [];
-  try { projects = readdirSync(planner).filter((p) => !p.startsWith("_")); } catch { /* no commander anywhere */ }
+  try { projects = readdirSync(planner).filter((p) => !p.startsWith("_")); } catch { /* harmless: no commander anywhere */ }
   for (const project of projects) {
     for (const l of lines(join(planner, project, "events.jsonl")).fresh) {
-      const e = json<{ at: number; task?: string; kind: string; text: string }>(l);
-      const kind = e && PLANNER_FAILURES[e.kind];
-      if (!e || !kind) continue;
-      if (REPORTED.test(e.text) || (e.kind === "plan.reviewed" && !/: no answer \(try /.test(e.text))) continue;
+      const e = json<PlannerEvent>(l, "planner", "a damaged line in the events of the task records");
+      if (!e?.kind) continue;
+      const of = { at: e.at, project, ...(e.task ? { task: e.task } : {}) };
+      // A tool of a step often ends with an ordinary exit when the network is away; only all of its words say so.
+      if (e.task && !(e.step && isAway(e.text))) for (const said of e.said ?? []) refusals.push({ at: e.at, said, project, task: e.task, text: e.text });
+      const still = stands(e);
+      if (still) seen.push({ entry: { ...of, area: still.area, what: still.what, first: true, ...(still.asked ? { asked: true } : {}) }, ...(still.lines ? { lines: still.lines } : {}), ...version });
+      const kind = PLANNER_FAILURES[e.kind];
+      if (!kind || REPORTED.test(e.text) || (e.kind === "plan.reviewed" && !/: no answer \(try /.test(e.text))) continue;
       // A lost message is lost, whatever its text.
-      if (kind.area !== "messages" && (notAFault(e.text) || (kind.area === "done-steps" && WORK_SAID_NO.test(e.text)))) continue;
-      seen.push({ entry: { at: e.at, area: kind.area, what: kind.area === "done-steps" ? stepWords(e.text) : e.text, project, ...(e.task ? { task: e.task } : {}), ...(kind.first ? { first: true } : {}) }, ...version });
+      if (kind.area !== "messages" && notAFault(e.text)) continue;
+      seen.push({ entry: { ...of, area: kind.area, what: e.text, ...(kind.first ? { first: true } : {}) }, ...version });
     }
   }
 
   // ── incidents ──
   for (const l of lines(join(o.stateRoot, "status", "incidents.jsonl")).fresh) {
-    const e = json<{ ts: number; event: string; carried?: boolean; incident?: { subject?: string; reason?: string; message?: string } }>(l);
+    const e = json<{ ts: number; event: string; carried?: boolean; incident?: { subject?: string; reason?: string; message?: string } }>(l, "agents", "a damaged line in the incidents");
     const i = e?.incident;
     if (!e || e.event !== "open" || e.carried || !i?.subject || /^(?:machine|network)$/.test(i.subject) || /network/i.test(i.reason ?? "")) continue;
     if (notAFault(`${i.reason ?? ""} ${i.message ?? ""}`)) continue;
@@ -134,18 +162,22 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
 
   // ── the daemon log ──
   const log = lines(o.daemonLog);
+  const plain: Collected["plain"] = [];
   let taken = 0;
   log.fresh.forEach((l, i) => {
-    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || [...LOG_NOT_OURS, ...LOG_TWICE].some((re) => re.test(l)) || (/Command failed: gh /.test(l) && notAFault(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
-    taken++;
     const m = LOG_LINE.exec(l);
     const what = m ? m[2] : l;
+    const at = m ? Date.parse(m[1]) : o.now;
+    const area = LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon";
+    if (!LOG_FAILURE.test(l) && !notAFault(l) && !/^\s/.test(l)) plain.push({ at, text: what, line: l, area });
+    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || [...LOG_NOT_OURS, ...LOG_TWICE].some((re) => re.test(l)) || (/Command failed: gh /.test(l) && notAFault(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
+    taken++;
     seen.push({
-      entry: { at: m ? Date.parse(m[1]) : o.now, area: LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon", what: what.slice(0, 500), raw: true },
+      entry: { at, area, what: what.slice(0, 500), raw: true },
       lines: [...log.before, ...log.fresh.slice(0, i)].slice(-5).concat(log.fresh.slice(i, i + 6)),
       ...version,
     });
   });
 
-  return { seen, cursors, done: () => { for (const f of read) rmSync(f, { force: true }); } };
+  return { seen, refusals, plain, cursors, done: () => { for (const f of read) rmSync(f, { force: true }); } };
 }

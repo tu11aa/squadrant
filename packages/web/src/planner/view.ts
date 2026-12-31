@@ -49,6 +49,10 @@ function goalsIn(m,scope,horizon){return m.board.goals.filter(function(g){return
 function nextPhase(g){return g.state==='open'?(g.phases||[]).filter(function(p){return p.state==='ready'&&p.n>1;})[0]:undefined;}
 /** The phase of a goal's own card. */
 function phaseOf(m,c){var g=!c.parent&&goalOf(m,c);return g?parseInt(c.step,10)||0:0;}
+/** t87: what the work of a goal left open: cards that a review or its live check filed. Not its work, unless they are moved into it. */
+function followUpsOf(m,g){return m.board.tasks.filter(function(c){return !c.parent&&c.followUp&&c.followUp.goal===g.id&&m.scope[c.project]===g.scope&&c.goalId!==g.id&&c.column!=='dropped';}).sort(function(a,b){return (ended(a)||!!a.goalId)-(ended(b)||!!b.goalId)||a.createdAt-b.createdAt;});}
+/** Those the operator has not decided about: neither done nor in another goal. */
+function openFollowUps(m,g){return followUpsOf(m,g).filter(function(c){return !ended(c)&&!c.goalId;});}
 function linkedTo(m,g){return m.board.tasks.filter(function(c){return !c.parent&&c.goalId===g.id&&m.scope[c.project]===g.scope;});}
 
 function waitingKids(m,c){return ended(c)?[]:kidsOf(m,c).filter(function(s){return s.waiting;});}
@@ -78,7 +82,7 @@ function cardsIn(m,col,v,o){
   var list=m.board.tasks.filter(function(c){
     var drop=c.column==='dropped';
     if(o.q)return (drop?'done':c.column)===col&&m.scope[c.project]===v.group&&matches(c,o.q);
-    if(o.goal)return c.column===col&&c.goalId===o.goal.id&&m.scope[c.project]===o.goal.scope;
+    if(o.goal)return c.column===col&&(c.goalId===o.goal.id||(!c.goalId&&!!c.followUp&&c.followUp.goal===o.goal.id))&&m.scope[c.project]===o.goal.scope;
     if(m.scope[c.project]!==v.group||(v.off[c.project]&&!o.fresh[keyOf(c)]))return false;
     if(!v.kids&&c.parent&&!standsAlone(m,c))return false;
     if(drop?!(col==='done'&&v.dropped):columnOf(m,c,v)!==col)return false;

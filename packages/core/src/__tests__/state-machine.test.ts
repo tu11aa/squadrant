@@ -656,7 +656,7 @@ describe("operator takeover (#649)", () => {
 
 // #1157: a tool call that FAILS fires PostToolUseFailure, never PostToolUse. If that
 // does not close the window PreToolUse opened, the #492 veto swallows the crew's
-// turn-end and the watchdog later reports a false CREW STALLED.
+// turn-end and the watchdog later reports a false stall.
 describe("pendingTool closes on a failed tool call (#1157)", () => {
   const working = () => rec({ mode: "interactive", state: "working" });
   for (const note of ["posttoolusefailure", "agent.hook.PostToolUseFailure"]) {
@@ -669,4 +669,19 @@ describe("pendingTool closes on a failed tool call (#1157)", () => {
       expect(ended.state).toBe("awaiting-input");
     });
   }
+});
+
+// t114: Claude Code runs side agents of its own after a turn; their SubagentStop arrives after the Stop.
+describe("SubagentStop after the turn's end (t114)", () => {
+  const late = { type: "task.progress", id: "t1", note: "subagentstop" } as const;
+
+  it("leaves an awaiting-input crew as it is", () => {
+    const ended = reduce(rec({ mode: "interactive", state: "working" }), { type: "task.turn.completed", id: "t1", turnId: "x" }, 2000);
+    expect(reduce(ended, late, 3000)).toBe(ended);
+  });
+
+  it("is still a sign of life during a turn", () => {
+    expect(reduce(rec({ mode: "interactive", state: "working" }), late, 3000).lastHeartbeat).toBe(3000);
+    expect(reduce(rec({ mode: "interactive", state: "stalled" }), late, 3000).state).toBe("working");
+  });
 });

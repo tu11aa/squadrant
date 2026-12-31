@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { Refused, whatHappened } from "../refused.js";
 import { endLeftover, loadWorkflow, markAsked, runCommand, workflowPath } from "../workflow.js";
 
 const docs = (text?: string) => {
@@ -118,5 +119,38 @@ describe("one command", () => {
   });
   it("says when it cannot start", async () => {
     await expect(run("true", { cwd: join(dir, "gone") })).rejects.toThrow("could not be started");
+  });
+});
+
+describe("a command that said no, and one that broke by itself (t81)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "said-"));
+  const failed = (cmd: string, o: Partial<Parameters<typeof runCommand>[1]> = {}) =>
+    runCommand(cmd, { cwd: dir, env: {}, timeoutMs: 10_000, logFile: join(dir, "log"), ...o }).then(() => { throw new Error("it passed"); }, (e: Error) => e);
+
+  it("an ordinary exit is a refusal, and its last line is what it said", async () => {
+    const e = await failed("echo a; echo 2 rules broken; exit 1");
+    expect(e).toBeInstanceOf(Refused);
+    expect(whatHappened(e, "Lint")).toEqual({ step: "Lint", said: ["Lint: 2 rules broken"] });
+    expect(whatHappened(await failed("exit 3"), "Lint")).toEqual({ step: "Lint", said: ["Lint: exit 3"] });
+  });
+  it.each([
+    ["a time limit", "sleep 30", { timeoutMs: 100 }, "not done after 0.1 s"],
+    ["a signal", "kill -9 $$", {}, "ended by SIGKILL"],
+    ["a command that is not there", "no-such-command-t81", {}, "exit 127"],
+    ["git's own fatal", "echo 'fatal: not a git repository'; exit 128", {}, "exit 128"],
+    ["a folder that is gone", "true", { cwd: join(dir, "gone") }, "could not be started"],
+    ["a review that was not made", "echo 'The review was not made: x. This says nothing about the work.'; exit 1", {}, "The review was not made"],
+    ["gh without a login", "echo 'To get started with GitHub CLI, please run:  gh auth login'; exit 4", {}, "gh auth login"],
+    ["gh without the right", "echo 'gh: Not Found (HTTP 404)'; exit 1", {}, "HTTP 404"],
+    ["gh with a bad token", "echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)'; exit 1", {}, "HTTP 401"],
+  ] as const)("%s broke", async (_n, cmd, o, says) => {
+    const e = await failed(cmd, o);
+    expect(e).not.toBeInstanceOf(Refused);
+    const w = whatHappened(e, "Step");
+    expect(w.said).toBeUndefined();
+    expect(w.broke).toContain(says);
+  });
+  it("a test of the project that prints an HTTP answer said no", async () => {
+    expect(await failed("echo 'expected 200, got HTTP 404'; exit 1")).toBeInstanceOf(Refused);
   });
 });

@@ -8,7 +8,7 @@
 // (#529).
 import fs from "node:fs";
 import path from "node:path";
-import { type SquadrantConfig, readConfigFileSync, writeConfigFileSync, workspaceTitles } from "@squadrant/shared";
+import { reportFault, reportDamaged, type SquadrantConfig, readConfigFileSync, writeConfigFileSync, workspaceTitles } from "@squadrant/shared";
 
 /** Minimal slice of RuntimeDriver used to resolve captain status. */
 export interface DaemonRestartNotifyDriver {
@@ -45,7 +45,8 @@ function readPersistedRestartState(stateRoot: string): PersistedRestartState {
   try {
     const data = JSON.parse(readConfigFileSync(statePath(stateRoot))) as PersistedRestartState;
     return data && typeof data === "object" ? data : {};
-  } catch {
+  } catch (e) {
+    reportDamaged("daemon", statePath(stateRoot), e, { stateRoot });
     return {};
   }
 }
@@ -92,8 +93,9 @@ export async function notifyCaptainsOfDaemonRestart(
         await appendCaptainMessage(projName, notice);
         reached++;
       }
-    } catch {
-      // individual project captain unreachable — skip
+    } catch (error) {
+      reportFault({ area: "messages", what: "a captain was not told that the daemon restarted", error, project: projName, first: true });
+      // the others are told all the same
     }
   }
   return reached;
@@ -134,7 +136,8 @@ export async function maybeBroadcastDaemonRestart(opts: MaybeBroadcastDaemonRest
     const pathChanged = previous !== undefined && previous.split("::")[0] === version;
     await notifyCaptainsOfDaemonRestart(version, config, driver, pathChanged, appendCaptainMessage);
     writePersistedRestartSignature(stateRoot, signature, now);
-  } catch {
-    // best-effort — never let a broadcast failure block or crash daemon boot
+  } catch (error) {
+    reportFault({ area: "daemon", what: "the captains were not told that the daemon restarted", error, first: true });
+    // never let a broadcast failure block or crash daemon boot
   }
 }

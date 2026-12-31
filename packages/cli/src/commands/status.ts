@@ -2,10 +2,10 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig, cachedMinSafeWarning, workspaceTitle } from "@squadrant/shared";
 import { installedVersion } from "./update.js";
-import { queryHealth, printServiceHealth } from "./health-view.js";
-import { sendRequest, ageText } from "@squadrant/core";
-import type { ComponentHealth, SessionActivity, RestartState } from "@squadrant/core";
-import { SOCK } from "./health-view.js";
+import { queryHealth, SOCK } from "../lib/query-health.js";
+import { sendRequest } from "@squadrant/core";
+import type { SessionActivity, RestartState } from "@squadrant/core";
+import { ageText, printServiceHealth, type ComponentHealth } from "@squadrant/patrol";
 
 /** A tracked session as the daemon's `activity` reply carries it (crew names resolved daemon-side). */
 export type ActivityRow = SessionActivity & { label: string; restart?: RestartState };
@@ -15,7 +15,7 @@ export async function queryActivity(): Promise<ActivityRow[] | null> {
   try {
     const reply = await sendRequest(SOCK, { kind: "activity" });
     return Array.isArray(reply) ? (reply as ActivityRow[]) : [];
-  } catch { return null; }
+  } catch { /* harmless: null says that the daemon is not reached, and that is shown */ return null; }
 }
 
 function colorActivity(a: SessionActivity["activity"]): string {
@@ -68,7 +68,7 @@ export function printActivity(rows: ActivityRow[] | null, now: number = Date.now
  * negative (#538's core ask).
  * "stopped" (deliberate, clean shutdown) gets its own magenta glyph, distinct
  * from "gone" (crashed / dark past the gone window — a genuine fault) — see
- * liveness.ts's #324 comment ("clean close — magenta, not a fault"). Collapsing
+ * health.ts's #324 comment ("clean close — magenta, not a fault"). Collapsing
  * both into the same dim ○ left the operator unable to tell "I stopped this"
  * from "this died on me" (#549).
  */
@@ -127,7 +127,7 @@ export const statusCommand = new Command("status")
     try {
       const w = cachedMinSafeWarning({ config, currentVersion: installedVersion() });
       if (w) console.log(chalk.yellow(`\n${w}`));
-    } catch { /* best-effort */ }
+    } catch { /* harmless: only a hint about another version */ }
 
     console.log(chalk.bold("\nProject Status\n"));
     console.log(chalk.dim(`  ${"PROJECT".padEnd(18)} WORKSPACE`));
