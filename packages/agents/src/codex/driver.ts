@@ -56,8 +56,10 @@ export class CodexInteractiveDriver {
   private dispatchByTask = new Map<string, Promise<void>>();
   /** taskId → in-flight reattach: after a restart the daemon and the tab's kept lines want it at the same moment. */
   private reattachByTask = new Map<string, Promise<void>>();
-  /** taskId → last pending server-request {id, method} (for answer()) */
-  private serverRequestByTask = new Map<string, { id: number; method: string }>();
+  /** taskId → last pending server-request (for answer()): codex's `id`, and the `requestId` we gave out for it. */
+  private serverRequestByTask = new Map<string, { id: number; requestId: number; method: string }>();
+  /** Codex numbers its requests anew in each app-server: ours start at the clock, so an answer kept over a restart names no new one (t127). */
+  private nextRequestId = Date.now();
   private deps: DriverDeps;
 
   constructor(deps: DriverDeps) { this.deps = deps; }
@@ -69,7 +71,7 @@ export class CodexInteractiveDriver {
     c.start();
     c.on("notification", (n) => this.onNotification(n));
     c.on("serverRequest", (r) => this.onServerRequest(r));
-    c.on("closed", () => { this.client = undefined; this.handshakeP = undefined; });
+    c.on("closed", () => { this.client = undefined; this.handshakeP = undefined; this.serverRequestByTask.clear(); });
     return c;
   }
 
@@ -186,10 +188,11 @@ export class CodexInteractiveDriver {
     this.client?.kill();
   }
 
-  async answer(taskId: string, payload: unknown): Promise<void> {
-    const c = this.client!;
+  /** `requestId`: the one of the question that was answered; any other than the open one is refused. */
+  async answer(taskId: string, payload: unknown, requestId?: number): Promise<void> {
     const rec = this.serverRequestByTask.get(taskId);
-    if (rec == null) throw new Error(`no pending server-request for task ${taskId}`);
+    if (rec?.requestId !== requestId || rec === undefined) throw new Error("the question this answers is no longer open");
+    const c = this.client!;
     c.respondToServerRequest(rec.id, this.mapAnswerPayload(payload, rec.method));
     this.serverRequestByTask.delete(taskId);
   }
@@ -268,13 +271,14 @@ export class CodexInteractiveDriver {
       }
     }
     if (!taskId) return;
-    this.serverRequestByTask.set(taskId, { id: r.id, method: r.method });
+    const requestId = this.nextRequestId++;
+    this.serverRequestByTask.set(taskId, { id: r.id, requestId, method: r.method });
     const isApproval = r.method.includes("Approval") || r.method.includes("approval");
     if (isApproval) {
       this.deps.emit({
         type: "task.approval.requested",
         id: taskId,
-        requestId: r.id,
+        requestId,
         question: String(r.params?.question ?? r.method),
         kind: r.method,
       });
@@ -282,7 +286,7 @@ export class CodexInteractiveDriver {
       this.deps.emit({
         type: "task.input.requested",
         id: taskId,
-        requestId: r.id,
+        requestId,
         question: String(r.params?.question ?? r.method),
       });
     }

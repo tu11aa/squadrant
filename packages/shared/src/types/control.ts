@@ -31,6 +31,8 @@ export interface DispatchAttempt {
 export interface Gate {
   gateId: string;
   taskId: string;
+  /** The agent's request this gate stands for. */
+  requestId?: number;
   kind: "input" | "approval";
   question: string;
   state: "pending" | "resolved" | "timeout";

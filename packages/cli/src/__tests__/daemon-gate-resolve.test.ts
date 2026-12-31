@@ -45,7 +45,7 @@ describe("daemon gate-resolve", () => {
       resolvedBy: "captain",
       payload: { text: "yes" },
     });
-    expect(resolveSpy).toHaveBeenCalledWith("t1", { text: "yes" });
+    expect(resolveSpy).toHaveBeenCalledWith("t1", { text: "yes" }, undefined);
     expect(records[0].gates[0].state).toBe("resolved");
     expect(records[0].gates[0].resolvedBy).toBe("captain");
   });

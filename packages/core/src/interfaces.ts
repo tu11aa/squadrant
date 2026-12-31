@@ -12,7 +12,8 @@ export interface AgentDriver {
   say: (taskId: string, text: string, onTaken?: () => void) => Promise<void>;
   steer: (taskId: string, text: string) => Promise<void>;
   interrupt: (taskId: string) => Promise<void>;
-  answer: (taskId: string, payload: unknown) => Promise<void>;
+  /** `requestId`: the request this answers; refused when it is no longer the open one. */
+  answer: (taskId: string, payload: unknown, requestId?: number) => Promise<void>;
   close: (taskId: string) => Promise<void>;
   /** Tear down any long-lived child process (e.g. codex app-server) on daemon stop. */
   stop?: () => void;
