@@ -558,10 +558,13 @@ export function createDaemon(deps: DaemonDeps) {
             const inFlight = eventsInFlight.get(flightKey);
             if (inFlight) return inFlight;
           }
+          // t84: a second `done` passes the signal's own check while the first is on its way. The reducer ignores it,
+          // so no observer may count it. Read before applyEvent, which applies a `done` without waiting.
+          const doneAlready = req.event.type === "task.done" && store.get(req.project, req.event.id)?.state === "done";
           const run = (async () => {
             const applied = await applyEvent(req.project, req.event, req.at);
             // An observer must never break event handling.
-            try { deps.onEvent?.(applied, req.event, req.at); } catch (error) { reportFault({ area: "planner", what: "an event did not reach the task records and incidents", error, project: req.project, task: applied.id, first: true }); }
+            try { if (!doneAlready) deps.onEvent?.(applied, req.event, req.at); } catch (error) { reportFault({ area: "planner", what: "an event did not reach the task records and incidents", error, project: req.project, task: applied.id, first: true }); }
             // Only an event that moved the task consumes its key. A no-op (a `done` that lost a race, an ignored
             // session end) must stay retryable, or the retry is swallowed and CREW DONE is lost.
             if (!key || applied.state === before?.state) return applied;
