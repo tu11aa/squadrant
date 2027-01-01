@@ -8,6 +8,7 @@ import { applyMoves, toMove } from "../move.js";
 import { renderPage } from "../page.js";
 import { PAGE_SCRIPT } from "../page-client.js";
 import { createWorkspacePanel } from "../panel.js";
+import { deleteItem } from "../retention.js";
 import { scan } from "../scan.js";
 import { newDocuments } from "../turn.js";
 import { world, type World } from "./helpers.js";
@@ -324,4 +325,79 @@ it("the panel opens what the search names, also a file that is no document by it
   fs.rmSync(old, { recursive: true });
   fs.symlinkSync(w.ws, old);
   expect(await open("old")).toBeNull();
+});
+
+/** Two versions of a report, both moved by hand and listed before the scan; `recent` is the file changed last. */
+it.each(["v1", "v2"])("two versions moved together, listed with their version link, stay one line (changed last: %s)", (recent) => {
+  const put = (name: string) => {
+    const p = w.put(`alpha/artifacts/reports/${name}.md`, name);
+    const at = new Date(Date.now() - (name === recent ? 1 : 10) * 86_400_000);
+    fs.utimesSync(p, at, at);
+    return p;
+  };
+  const v1 = addItem(w.ctx, put("v1")), v2 = addItem(w.ctx, put("v2"), { supersedes: v1.id });
+  scan(w.ctx);
+  const mv = (from: string) => {
+    const to = path.join(w.ws, "alpha/artifacts/research", path.basename(from));
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.renameSync(from, to);
+    return to;
+  };
+  const l1 = addItem(w.ctx, mv(v1.location));
+  addItem(w.ctx, mv(v2.location), { supersedes: l1.id });
+  expect(scan(w.ctx)).toMatchObject({ moved: 2, missing: 0 });
+  expect(versions(v2.id)).toEqual([v2.id, v1.id]);
+  expect(w.ctx.store.get(v1.id)).toMatchObject({ status: "superseded", supersedes: null });
+  expect(w.ctx.store.get(v2.id)!.status).toBe("current");
+  for (const id of [v1.id, v2.id]) expect(showItem(w.ctx, id).chain.map((i) => i.id)).toEqual([v1.id, v2.id]);
+});
+
+it.each([false, true])("the old entry said to replace its own new place is not its own newer version (new place replaces another: %s)", (other) => {
+  const zero = other ? report("zero") : undefined;
+  const old = report("one");
+  scan(w.ctx);
+  const at = addItem(w.ctx, byHand(), { ...(zero ? { supersedes: zero.id } : {}) });
+  supersede(w.ctx, old.id, at.id);
+  scan(w.ctx);
+  expect(versions(old.id)).toEqual([old.id, ...(zero ? [zero.id] : [])]);
+  expect(w.ctx.store.get(old.id)!.status).toBe("current");
+  expect(showItem(w.ctx, old.id).chain.at(-1)!.id).toBe(old.id);
+});
+
+it("the version the moved document was said to replace shows the old entry as the newer one, and no deleted one", () => {
+  const zero = report("zero"), old = report("one");
+  scan(w.ctx);
+  addItem(w.ctx, byHand(), { supersedes: zero.id });
+  scan(w.ctx);
+  expect(showItem(w.ctx, zero.id).chain.map((i) => i.id)).toEqual([zero.id, old.id]);
+});
+
+it("a version deleted before the scan stays deleted", () => {
+  const zero = report("zero");
+  report("one");
+  scan(w.ctx);
+  addItem(w.ctx, byHand(), { supersedes: zero.id });
+  deleteItem(w.ctx, w.ctx.store.get(zero.id)!);
+  scan(w.ctx);
+  expect(w.ctx.store.get(zero.id)!.status).toBe("deleted");
+});
+
+it("a deleted newer version of the old entry stays deleted under what then replaces the new place", () => {
+  const old = report("one"), gone = report("two", { supersedes: old.id });
+  scan(w.ctx);
+  deleteItem(w.ctx, w.ctx.store.get(gone.id)!);
+  const next = report("three", { supersedes: addItem(w.ctx, byHand()).id });
+  scan(w.ctx);
+  expect(w.ctx.store.get(gone.id)!.status).toBe("deleted");
+  expect(versions(next.id)).toEqual([next.id, gone.id, old.id]);
+});
+
+it("a newer document deleted before the scan still replaces the old entry", () => {
+  const old = report("one");
+  scan(w.ctx);
+  const next = report("two", { supersedes: addItem(w.ctx, byHand()).id });
+  deleteItem(w.ctx, w.ctx.store.get(next.id)!);
+  scan(w.ctx);
+  expect(w.ctx.store.get(old.id)!.status).toBe("superseded");
+  expect(w.ctx.store.get(next.id)).toMatchObject({ status: "deleted", supersedes: old.id });
 });

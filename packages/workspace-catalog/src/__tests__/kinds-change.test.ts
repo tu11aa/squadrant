@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addItem, closeItems } from "../catalog.js";
 import { applyKinds, checkKinds, kindsUse } from "../kinds-change.js";
 import { DEFAULT_KINDS_YAML, loadKinds } from "../kinds.js";
+import { deleteItem } from "../retention.js";
 import { scan } from "../scan.js";
 import { world, type World } from "./helpers.js";
 
@@ -50,6 +51,18 @@ describe("checkKinds", () => {
     addItem(w.ctx, to);
     const c = checkKinds(w.ctx, draft((t) => t.replace(/^( {2}report: \{.*)retention: [^}]*?(\{[^}]*\}|keep|[a-z]+) \}/m, "$1retention: { fallback_days: 30, then: delete } }")));
     expect(c.toDelete.map((i) => i.id)).toEqual([old.id]);
+  });
+
+  it("answers when the version a moved document replaces was deleted", () => {
+    const zero = addItem(w.ctx, w.put("alpha/artifacts/reports/zero.md", "z"));
+    const old = addItem(w.ctx, w.put("alpha/artifacts/reports/one.md", "x"));
+    scan(w.ctx);
+    const to = path.join(w.ws, "alpha/artifacts/research/one.md");
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.renameSync(old.location, to);
+    addItem(w.ctx, to, { supersedes: zero.id });
+    deleteItem(w.ctx, w.ctx.store.get(zero.id)!);
+    expect(() => checkKinds(w.ctx, draft((t) => t))).not.toThrow();
   });
 
   it("follows a draft's own roots", () => {

@@ -198,8 +198,11 @@ function respell(ctx: Ctx): number {
 function takeOver(ctx: Ctx, oldId: string, listedId: string): Partial<Item> {
   const old = ctx.store.get(oldId)!, listed = ctx.store.get(listedId)!;
   const typed = JSON.parse(ctx.store.getState(unscanned(listedId)) || "{}") as Typed;
-  const newer = ctx.store.list().filter((i) => i.supersedes === listedId);
-  ctx.store.update(listedId, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "the moved document keeps its old entry; nothing was removed from disk", same: oldId });
+  // Said between the two entries, it was said of one document about itself: such a link goes, not over to the old entry.
+  if (old.supersedes === listedId) ctx.store.update(oldId, { supersedes: null }, "updated", ctx.by, { same: listedId });
+  const pointing = ctx.store.list().filter((i) => i.supersedes === listedId && i.id !== oldId);
+  const newer = pointing.filter((i) => i.status !== "deleted");
+  ctx.store.update(listedId, { status: "deleted", inbox: false, supersedes: null }, "deleted", ctx.by, { reason: "the moved document keeps its old entry; nothing was removed from disk", same: oldId });
   if (listed.supersedes) putAbove(ctx, oldId, listed.supersedes);
   for (const n of newer) {
     ctx.store.update(n.id, { supersedes: null }, "updated", ctx.by, { same: listedId });
@@ -208,6 +211,13 @@ function takeOver(ctx: Ctx, oldId: string, listedId: string): Partial<Item> {
     for (let i: Item | undefined; (i = ctx.store.list().find((x) => x.supersedes === top)); ) top = i.id;
     putAbove(ctx, n.id, top);
   }
+  // A newer one that was deleted since: the old entry stays replaced by it, unless another is above by now.
+  for (const n of pointing.filter((i) => i.status === "deleted")) {
+    const free = !ctx.store.list().some((x) => x.supersedes === oldId) && !lineFrom(ctx, oldId).some((i) => i.id === n.id);
+    ctx.store.update(n.id, { supersedes: free ? oldId : null }, "updated", ctx.by, { same: listedId });
+    if (free) ctx.store.update(oldId, { status: "superseded" }, "superseded", ctx.by, { by_item: n.id });
+  }
+  if (listed.supersedes === oldId && !newer.length) ctx.store.update(oldId, { status: "current" }, "updated", ctx.by, { same: listedId });
   const meta = { ...old.meta, ...listed.meta };
   if (typed.kind ? !listed.meta.proposed_kind : !old.inbox) delete meta.proposed_kind;
   return {
@@ -218,19 +228,30 @@ function takeOver(ctx: Ctx, oldId: string, listedId: string): Partial<Item> {
   };
 }
 
-/** Makes one document the newer version of another, without a loop: what it replaced itself stays below in the line. */
-function putAbove(ctx: Ctx, newerId: string, olderId: string): void {
+/** A document and the versions under it, newest first. */
+function lineFrom(ctx: Ctx, id: string): Item[] {
   const line: Item[] = [];
-  for (let i = ctx.store.get(olderId); i; i = i.supersedes ? ctx.store.get(i.supersedes) : undefined) line.push(i);
+  for (let i = ctx.store.get(id); i; i = i.supersedes ? ctx.store.get(i.supersedes) : undefined) line.push(i);
+  return line;
+}
+
+/**
+ * Makes one document the newer version of another, without a loop: what it replaced itself stays below in the line.
+ * A deleted one keeps its place in a line and stays deleted. The copy a check works on does not hold it at all.
+ */
+function putAbove(ctx: Ctx, newerId: string, olderId: string): void {
+  // Already so, or one and the same: a link made now would close a loop.
+  if (lineFrom(ctx, newerId).some((i) => i.id === olderId)) return;
+  const line = lineFrom(ctx, olderId);
   const below = ctx.store.get(newerId)!.supersedes;
   const above = line.find((i) => i.supersedes === newerId);
   // It was an older version of that one: it leaves its old spot and goes on top, where nothing replaces it.
   if (above) {
     ctx.store.update(above.id, { supersedes: below }, "updated", ctx.by, { supersedes: below });
     ctx.store.update(newerId, { status: "current" }, "updated", ctx.by, { restored: true });
-  } else if (below) ctx.store.update(line.at(-1)!.id, { supersedes: below }, "updated", ctx.by, { supersedes: below });
+  } else if (below && line.length) ctx.store.update(line.at(-1)!.id, { supersedes: below }, "updated", ctx.by, { supersedes: below });
   ctx.store.update(newerId, { supersedes: olderId }, "updated", ctx.by, { supersedes: olderId });
-  ctx.store.update(olderId, { status: "superseded" }, "superseded", ctx.by, { by_item: newerId });
+  if (line.length && line[0].status !== "deleted") ctx.store.update(olderId, { status: "superseded" }, "superseded", ctx.by, { by_item: newerId });
 }
 
 /** Entries for files an outside root now leaves out (a `skip` line added later) go; the files stay. */
