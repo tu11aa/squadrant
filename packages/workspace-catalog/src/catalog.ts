@@ -160,7 +160,7 @@ export function fromOf(roots: Root[], i: Pick<Item, "location" | "mode">): strin
   return root ? root.from ?? path.basename(root.path) : null;
 }
 
-/** State key: a folder entry made outside a scan, which no scan has seen yet. */
+/** State key: an entry made outside a scan, which no scan has seen yet. */
 export const unscanned = (id: string) => `unscanned:${id}`;
 
 /** Kept in the state table, so the page and find read no disk and the schema stays as it was. */
@@ -234,8 +234,8 @@ export function addItem(ctx: Ctx, target: string, o: AddOptions = {}): Item {
       item = { ...item, ...sorted, title: o.title ?? item.title, meta: nextMeta(item.meta, o) };
       checkKind(ctx.kinds, item.kind);
       ctx.store.insert(item, ctx.by);
-      // A new folder may be one moved by hand: the next scan still looks in it for the files that vanished.
-      if (item.unit === "folder") ctx.store.setState(unscanned(item.id), "1");
+      // It may be one moved by hand: the next scan still pairs it with what vanished.
+      if (fp) ctx.store.setState(unscanned(item.id), "1");
     } else {
       item = old;
       const patch: Partial<Item> = { ...sorted };

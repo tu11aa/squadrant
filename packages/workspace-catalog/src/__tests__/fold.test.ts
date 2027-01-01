@@ -74,6 +74,38 @@ it.each([
   expect(r.inner[live()[0].id]).toEqual(["a.md"]);
 });
 
+it.each([
+  ["a folder that was already one document", "alpha/artifacts/reports/odd", "alpha/artifacts/research/odd"],
+  ["a single file", "alpha/artifacts/reports/one.md", "alpha/artifacts/research/one.md"],
+])("%s, moved by hand and listed before the scan, stays one entry with its titles", (_name, from, into) => {
+  const folder = !from.endsWith(".md");
+  if (folder) {
+    addItem(w.ctx, w.put("alpha/artifacts/odd/a.md"), { kind: "spec", title: "Alpha spec" });
+    applyMoves(w.ctx, [toMove("alpha/artifacts/odd", from)], { recent: true });
+  } else w.put(from);
+  scan(w.ctx);
+  const old = addItem(w.ctx, path.join(w.ws, from), { title: "Own title", meta: { pr: "12" } });
+  const to = path.join(w.ws, into);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.renameSync(path.join(w.ws, from), to);
+  newDocuments(w.ctx, 0, "s1", () => true);
+  const n = { created: 0, moved: 1, missing: 0 };
+  expect(scan(w.ctx, { dryRun: true })).toMatchObject(n);
+  expect(scan(w.ctx)).toMatchObject(n);
+  expect(live()).toMatchObject([{ id: old.id, location: to, title: "Own title", kind: old.kind, missing: false, meta: { pr: "12" } }]);
+  for (const words of folder ? ["Own title", "Alpha spec"] : ["Own title"]) expect(findItems(w.ctx, [words]).items.map((i) => i.id)).toEqual([old.id]);
+});
+
+it("what `add` said about the new place wins over the old entry", () => {
+  const old = addItem(w.ctx, w.put("alpha/artifacts/reports/one.md"), { title: "Old title", meta: { pr: "12" } });
+  const to = path.join(w.ws, "alpha/artifacts/research/one.md");
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.renameSync(old.location, to);
+  addItem(w.ctx, to, { kind: "spec", title: "New title", meta: { task: "t1" } });
+  scan(w.ctx);
+  expect(live()).toMatchObject([{ id: old.id, location: to, title: "New title", kind: "spec", meta: { pr: "12", task: "t1" } }]);
+});
+
 it("a file that stays listed inside a swept folder moves with it, and content found twice moves nowhere", () => {
   const kept = addItem(w.ctx, w.put("alpha/artifacts/odd/a.md", "one"), { kind: "spec", title: "Kept" });
   const twice = addItem(w.ctx, w.put("alpha/artifacts/odd/b.md", "two"), { kind: "spec", title: "Twice" });

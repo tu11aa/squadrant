@@ -49,7 +49,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
     const live = ctx.store.list({ status: ["current", "superseded", "expired"] });
     const byLocation = new Map(live.map((i) => [i.location, i]));
     const fresh = [...seen.values()].filter((s) => !byLocation.has(s.location));
-    // Folders that a hook or `add` listed since the last scan: to this scan they are as new as the fresh ones.
+    // Places that a hook or `add` listed since the last scan: to this scan they are as new as the fresh ones.
     const listedSince = [...seen.values()].filter((s) => {
       const i = byLocation.get(s.location);
       return i && ctx.store.getState(unscanned(i.id));
@@ -67,12 +67,16 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
 
     const mine = (i: Item) => i.mode !== "url" && (o.project === undefined || i.project === o.project) && !seen.has(i.location);
     const gone = live.filter((i) => mine(i) && !unreadable.some((u) => i.location === u || i.location.startsWith(u + path.sep)) && (empty.has(i.location) || !fs.existsSync(i.location)));
-    const moved = matchMoves(gone, fresh);
-    const within = matchInside(gone.filter((i) => !moved.has(i)), [...fresh, ...listedSince], byLocation, unreadable);
+    const arrived = [...fresh, ...listedSince];
+    const moved = matchMoves(gone, arrived);
+    const within = matchInside(gone.filter((i) => !moved.has(i)), arrived, byLocation, unreadable);
     for (const i of gone) {
       const to = moved.get(i) ?? within.get(i);
-      if (to) {
-        ctx.store.update(i.id, { location: to.location, project: to.project, mode: to.mode, missing: false }, "moved", ctx.by, { from: i.location, to: to.location });
+      const listed = to && byLocation.get(to.location);
+      // One that was added as the newer version of the old one is not the old one moved.
+      if (to && listed?.supersedes !== i.id) {
+        const said = listed && takeOver(ctx, i, listed, seen.get(to.location)!);
+        ctx.store.update(i.id, { ...said, location: to.location, project: to.project, mode: to.mode, missing: false }, "moved", ctx.by, { from: i.location, to: to.location });
         n.moved++;
       } else {
         if (!i.missing) { ctx.store.update(i.id, { missing: true }, "missing", ctx.by); n.missing++; }
@@ -185,6 +189,24 @@ function respell(ctx: Ctx): number {
     ctx.store.update(i.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "a second entry for one file, spelled otherwise; nothing was removed from disk", same: kept.id });
   }
   return moved;
+}
+
+/**
+ * A hook or `add` gave the new place of a moved document an entry before this scan. That entry goes, and what was said
+ * there and not only read off the path is returned, for the old entry to take.
+ */
+function takeOver(ctx: Ctx, old: Item, listed: Item, s: Seen): Partial<Item> {
+  ctx.store.update(listed.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "the moved document keeps its old entry; nothing was removed from disk", same: old.id });
+  const byRules = classify(locate(ctx, s.location)!.rel, listed.unit === "folder", ctx.kinds, s.root);
+  const sorted = !listed.inbox && (old.inbox || listed.kind !== byRules?.kind);
+  const meta = { ...old.meta, ...listed.meta };
+  if (sorted || !old.inbox) delete meta.proposed_kind;
+  return {
+    meta,
+    ...(sorted ? { kind: listed.kind, inbox: false } : {}),
+    ...(listed.title === freshItem(s, s.kind, s.inbox, s.fp).title ? {} : { title: listed.title }),
+    ...(listed.supersedes ? { supersedes: listed.supersedes } : {}),
+  };
 }
 
 /** Entries for files an outside root now leaves out (a `skip` line added later) go; the files stay. */
