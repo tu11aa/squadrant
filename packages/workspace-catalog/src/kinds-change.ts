@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { Ctx } from "./catalog.js";
+import { unscanned, type Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
 import { classify, decide, DEFAULT_KINDS_YAML, folderOf, isFolderKind, keptText, kindsFile, parseKinds, type Kinds, type Rule } from "./kinds.js";
 import { deletesAt } from "./retention.js";
@@ -86,7 +86,13 @@ function pretend<T>(ctx: Ctx, kinds: Kinds, replace: Replace, fn: (c: Ctx) => T)
   const store = openStore(":memory:");
   try {
     const c = { ...under(ctx, kinds), store };
-    store.transaction(() => { for (const i of live(ctx)) store.insert(i, ctx.by); carry(c, replace); });
+    store.transaction(() => {
+      for (const i of live(ctx)) {
+        store.insert(i, ctx.by);
+        store.setState(unscanned(i.id), ctx.store.getState(unscanned(i.id)) ?? "");
+      }
+      carry(c, replace);
+    });
     scan(c);
     return fn(c);
   } finally { store.close(); }
