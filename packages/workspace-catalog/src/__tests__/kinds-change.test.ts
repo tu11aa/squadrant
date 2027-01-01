@@ -41,6 +41,17 @@ describe("checkKinds", () => {
     expect(c.dueNow).toBe(1);
   });
 
+  it("names a document that was moved by hand and listed before the scan", () => {
+    const old = addItem(w.ctx, w.put("alpha/artifacts/reports/one.md", "x", 400), { title: "Old" });
+    scan(w.ctx);
+    const to = path.join(w.ws, "alpha/artifacts/research/one.md");
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.renameSync(old.location, to);
+    addItem(w.ctx, to);
+    const c = checkKinds(w.ctx, draft((t) => t.replace(/^( {2}report: \{.*)retention: [^}]*?(\{[^}]*\}|keep|[a-z]+) \}/m, "$1retention: { fallback_days: 30, then: delete } }")));
+    expect(c.toDelete.map((i) => i.id)).toEqual([old.id]);
+  });
+
   it("follows a draft's own roots", () => {
     const out = fs.mkdtempSync(path.join(path.dirname(w.ws), "kinds-root-"));
     try {

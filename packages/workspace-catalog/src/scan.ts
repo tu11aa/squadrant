@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
-import { changedAt, diskSpelling, freshItem, isSkipped, isWhole, locate, rememberInner, rootMode, unscanned, type Ctx } from "./catalog.js";
+import { changedAt, diskSpelling, freshItem, isSkipped, isWhole, locate, rememberInner, rootMode, unscanned, type Ctx, type Typed } from "./catalog.js";
 import { fingerprint, listFiles, type Fingerprint } from "./fingerprint.js";
 import { classify, SKIP_NAMES, type Root } from "./kinds.js";
 import { deletesAt } from "./retention.js";
@@ -30,7 +30,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
       store.transaction(() => {
         for (const i of ctx.store.list()) {
           store.insert(i, ctx.by);
-          if (ctx.store.getState(unscanned(i.id))) store.setState(unscanned(i.id), "1");
+          store.setState(unscanned(i.id), ctx.store.getState(unscanned(i.id)) ?? "");
         }
       });
       return scan({ ...ctx, store }, { project: o.project });
@@ -75,7 +75,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
       const listed = to && byLocation.get(to.location);
       // One that was added as the newer version of the old one is not the old one moved.
       if (to && listed?.supersedes !== i.id) {
-        const said = listed && takeOver(ctx, i, listed, seen.get(to.location)!);
+        const said = listed && takeOver(ctx, i.id, listed.id);
         ctx.store.update(i.id, { ...said, location: to.location, project: to.project, mode: to.mode, missing: false }, "moved", ctx.by, { from: i.location, to: to.location });
         n.moved++;
       } else {
@@ -193,20 +193,44 @@ function respell(ctx: Ctx): number {
 
 /**
  * A hook or `add` gave the new place of a moved document an entry before this scan. That entry goes, and what was said
- * there and not only read off the path is returned, for the old entry to take.
+ * there goes to the old entry: its version links are made here, the rest is returned.
  */
-function takeOver(ctx: Ctx, old: Item, listed: Item, s: Seen): Partial<Item> {
-  ctx.store.update(listed.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "the moved document keeps its old entry; nothing was removed from disk", same: old.id });
-  const byRules = classify(locate(ctx, s.location)!.rel, listed.unit === "folder", ctx.kinds, s.root);
-  const sorted = !listed.inbox && (old.inbox || listed.kind !== byRules?.kind);
+function takeOver(ctx: Ctx, oldId: string, listedId: string): Partial<Item> {
+  const old = ctx.store.get(oldId)!, listed = ctx.store.get(listedId)!;
+  const typed = JSON.parse(ctx.store.getState(unscanned(listedId)) || "{}") as Typed;
+  const newer = ctx.store.list().filter((i) => i.supersedes === listedId);
+  ctx.store.update(listedId, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "the moved document keeps its old entry; nothing was removed from disk", same: oldId });
+  if (listed.supersedes) putAbove(ctx, oldId, listed.supersedes);
+  for (const n of newer) {
+    ctx.store.update(n.id, { supersedes: null }, "updated", ctx.by, { same: listedId });
+    // On top of the versions the old entry already has, so that no version has two newer ones.
+    let top = oldId;
+    for (let i: Item | undefined; (i = ctx.store.list().find((x) => x.supersedes === top)); ) top = i.id;
+    putAbove(ctx, n.id, top);
+  }
   const meta = { ...old.meta, ...listed.meta };
-  if (sorted || !old.inbox) delete meta.proposed_kind;
+  if (typed.kind ? !listed.meta.proposed_kind : !old.inbox) delete meta.proposed_kind;
   return {
     meta,
-    ...(sorted ? { kind: listed.kind, inbox: false } : {}),
-    ...(listed.title === freshItem(s, s.kind, s.inbox, s.fp).title ? {} : { title: listed.title }),
-    ...(listed.supersedes ? { supersedes: listed.supersedes } : {}),
+    ...(typed.kind ? { kind: listed.kind, inbox: listed.inbox } : {}),
+    ...(typed.title ? { title: listed.title } : {}),
+    closedAt: old.closedAt ?? listed.closedAt,
   };
+}
+
+/** Makes one document the newer version of another, without a loop: what it replaced itself stays below in the line. */
+function putAbove(ctx: Ctx, newerId: string, olderId: string): void {
+  const line: Item[] = [];
+  for (let i = ctx.store.get(olderId); i; i = i.supersedes ? ctx.store.get(i.supersedes) : undefined) line.push(i);
+  const below = ctx.store.get(newerId)!.supersedes;
+  const above = line.find((i) => i.supersedes === newerId);
+  // It was an older version of that one: it leaves its old spot and goes on top, where nothing replaces it.
+  if (above) {
+    ctx.store.update(above.id, { supersedes: below }, "updated", ctx.by, { supersedes: below });
+    ctx.store.update(newerId, { status: "current" }, "updated", ctx.by, { restored: true });
+  } else if (below) ctx.store.update(line.at(-1)!.id, { supersedes: below }, "updated", ctx.by, { supersedes: below });
+  ctx.store.update(newerId, { supersedes: olderId }, "updated", ctx.by, { supersedes: olderId });
+  ctx.store.update(olderId, { status: "superseded" }, "superseded", ctx.by, { by_item: newerId });
 }
 
 /** Entries for files an outside root now leaves out (a `skip` line added later) go; the files stay. */

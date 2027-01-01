@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { addItem, findItems, showItem, supersede } from "../catalog.js";
+import { addItem, closeItems, findItems, showItem, supersede } from "../catalog.js";
 import { applyMoves, toMove } from "../move.js";
 import { renderPage } from "../page.js";
 import { PAGE_SCRIPT } from "../page-client.js";
@@ -104,6 +104,81 @@ it("what `add` said about the new place wins over the old entry", () => {
   addItem(w.ctx, to, { kind: "spec", title: "New title", meta: { task: "t1" } });
   scan(w.ctx);
   expect(live()).toMatchObject([{ id: old.id, location: to, title: "New title", kind: "spec", meta: { pr: "12", task: "t1" } }]);
+});
+
+/** alpha/artifacts/reports/one.md is moved by hand, to the research home unless said otherwise. */
+const byHand = (dest = "alpha/artifacts/research/one.md") => {
+  const to = path.join(w.ws, dest);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.renameSync(path.join(w.ws, "alpha/artifacts/reports/one.md"), to);
+  return to;
+};
+const report = (name: string, o: Parameters<typeof addItem>[2] = {}) => addItem(w.ctx, w.put(`alpha/artifacts/reports/${name}.md`), o);
+/** Without a loop: showItem would not return from one. */
+const versions = (id: string) => {
+  const line: string[] = [];
+  for (let i = w.ctx.store.get(id); i && !line.includes(i.id); i = i.supersedes ? w.ctx.store.get(i.supersedes) : undefined) line.push(i.id);
+  expect(w.ctx.store.get(line.at(-1)!)!.supersedes).toBeNull();
+  return line;
+};
+
+it.each([false, true])("a moved document added as newer than its own newer version goes on top, with no loop (older one below: %s)", (older) => {
+  const v0 = older ? report("zero") : undefined;
+  const v1 = report("one", { ...(v0 ? { supersedes: v0.id } : {}) });
+  const v2 = report("two", { supersedes: v1.id });
+  scan(w.ctx);
+  const to = byHand();
+  addItem(w.ctx, to, { supersedes: v2.id });
+  expect(scan(w.ctx, { dryRun: true })).toMatchObject({ moved: 1 });
+  scan(w.ctx);
+  expect(versions(v1.id)).toEqual([v1.id, v2.id, ...(v0 ? [v0.id] : [])]);
+  expect(w.ctx.store.get(v2.id)!.status).toBe("superseded");
+  expect(showItem(w.ctx, v1.id).chain.map((i) => i.id)).toEqual([...(v0 ? [v0.id] : []), v2.id, v1.id]);
+  expect(findItems(w.ctx, ["one"]).items).toMatchObject([{ id: v1.id, location: to, status: "current" }]);
+});
+
+it("what the moved document replaced is kept below what `add` then said it replaces", () => {
+  const v0 = report("zero"), v1 = report("one", { supersedes: v0.id }), other = report("two");
+  scan(w.ctx);
+  addItem(w.ctx, byHand(), { supersedes: other.id });
+  scan(w.ctx);
+  expect(versions(v1.id)).toEqual([v1.id, other.id, v0.id]);
+});
+
+it.each([false, true])("a newer document said to replace the new place replaces the old entry (old one had a newer version: %s)", (newer) => {
+  const old = report("one", { title: "Old title" });
+  const mid = newer ? report("two", { supersedes: old.id }) : undefined;
+  scan(w.ctx);
+  const listedAt = addItem(w.ctx, byHand());
+  const next = report("three", { supersedes: listedAt.id });
+  scan(w.ctx);
+  expect(w.ctx.store.get(old.id)).toMatchObject({ status: "superseded", missing: false });
+  expect(versions(next.id)).toEqual([next.id, ...(mid ? [mid.id] : []), old.id]);
+  expect(findItems(w.ctx, ["Old title"]).items).toEqual([]);
+});
+
+it("closing the new place closes the old entry", () => {
+  const old = report("one");
+  scan(w.ctx);
+  const [closed] = closeItems(w.ctx, { id: addItem(w.ctx, byHand()).id });
+  scan(w.ctx);
+  expect(w.ctx.store.get(old.id)!.closedAt).toBe(closed.closedAt);
+});
+
+it.each<[string, Parameters<typeof addItem>[2], object, string?]>([
+  ["--kind of that home", { kind: "research" }, { kind: "research", inbox: false }],
+  ["--title that is the file name", { title: "one" }, { title: "one", kind: "report" }],
+  // Where no rule gives a kind: in the home of one, every scan sorts an unsorted file.
+  ["--kind unsorted", { kind: "unsorted" }, { kind: "unsorted", inbox: true }, "alpha/one.md"],
+  ["--propose-kind", { proposeKind: "cv" }, { kind: "unsorted", inbox: true, meta: { proposed_kind: "cv" } }],
+])("a value typed for the new place wins, also when the path says the same: %s", (_name, o, want, dest) => {
+  const old = report("one", { title: "Old title" });
+  scan(w.ctx);
+  const to = byHand(dest);
+  addItem(w.ctx, to, o);
+  addItem(w.ctx, to); // a hook lists it again: what was typed stays typed
+  scan(w.ctx);
+  expect(live()).toMatchObject([{ id: old.id, location: to, ...want }]);
 });
 
 it("a file that stays listed inside a swept folder moves with it, and content found twice moves nowhere", () => {

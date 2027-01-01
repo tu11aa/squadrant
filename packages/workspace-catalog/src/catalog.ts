@@ -160,8 +160,11 @@ export function fromOf(roots: Root[], i: Pick<Item, "location" | "mode">): strin
   return root ? root.from ?? path.basename(root.path) : null;
 }
 
-/** State key: an entry made outside a scan, which no scan has seen yet. */
+/** State key: an entry made outside a scan, which no scan has seen yet. The value says what was typed for it (Typed). */
 export const unscanned = (id: string) => `unscanned:${id}`;
+
+/** True for what someone gave to `add`: equal to what the path says, it is still their word. */
+export interface Typed { kind?: true; title?: true; }
 
 /** Kept in the state table, so the page and find read no disk and the schema stays as it was. */
 export function rememberInner(store: Store, id: string, inner: Inner | undefined): void {
@@ -234,8 +237,6 @@ export function addItem(ctx: Ctx, target: string, o: AddOptions = {}): Item {
       item = { ...item, ...sorted, title: o.title ?? item.title, meta: nextMeta(item.meta, o) };
       checkKind(ctx.kinds, item.kind);
       ctx.store.insert(item, ctx.by);
-      // It may be one moved by hand: the next scan still pairs it with what vanished.
-      if (fp) ctx.store.setState(unscanned(item.id), "1");
     } else {
       item = old;
       const patch: Partial<Item> = { ...sorted };
@@ -253,6 +254,12 @@ export function addItem(ctx: Ctx, target: string, o: AddOptions = {}): Item {
       }
     }
     rememberInner(ctx.store, item.id, fp?.inner);
+    // It may be one moved by hand: the next scan still pairs it with what vanished.
+    const mark = unscanned(item.id), said = ctx.store.getState(mark);
+    if (fp && (!old || said)) {
+      const typed: Typed = { ...(said ? JSON.parse(said) as Typed : {}), ...(kind !== undefined ? { kind: true } : {}), ...(o.title !== undefined ? { title: true } : {}) };
+      ctx.store.setState(mark, JSON.stringify(typed));
+    }
     if (o.features?.length) item = setFeatures(ctx, item.id, [...featuresOf(ctx.kinds, item), ...o.features]);
     if (o.also?.length) item = setAlso(ctx, item.id, [...alsoOf(item), ...alsoNames(ctx, o.also)]);
     if (o.supersedes !== undefined) {
