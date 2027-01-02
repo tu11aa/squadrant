@@ -50,25 +50,28 @@ const SETTINGS: Record<PatrolSetting, { key: "patrolEveryMinutes" | "patrolHeale
   perDay: { key: "patrolHealsPerDay", min: 0, max: HEALS_PER_DAY_MAX, what: "the healers started on one day", says: (n) => (n ? `At most ${n} new healer${n === 1 ? "" : "s"} a day.` : "No healer is started any more. Faults are still collected.") },
 };
 
-export type PatrolSet = Partial<Record<PatrolSetting, number>> & { updates?: boolean };
+export type PatrolSet = Partial<Record<PatrolSetting, number>> & { updates?: boolean; autoFix?: boolean };
 
-export function setPatrol({ updates, ...to }: PatrolSet, by: PlannerActor, d: Pick<SwitchDeps, "config" | "save" | "goOn"> = realSwitch): { message: string } {
+export function setPatrol({ updates, autoFix, ...to }: PatrolSet, by: PlannerActor, d: Pick<SwitchDeps, "config" | "save" | "goOn"> = realSwitch): { message: string } {
   operators(by);
   const all = Object.entries(to) as [PatrolSetting, number][];
-  if (!all.length && updates === undefined) throw new Error("say what to set: every (minutes), healers, perDay or updates");
+  if (!all.length && updates === undefined && autoFix === undefined) throw new Error("say what to set: every (minutes), healers, perDay, autoFix or updates");
   if (updates !== undefined && typeof updates !== "boolean") throw new Error("updates is true or false");
+  if (autoFix !== undefined && typeof autoFix !== "boolean") throw new Error("autoFix is true or false");
   const c = structuredClone(d.config());
   for (const [name, n] of all) {
     const s = SETTINGS[name];
-    if (!s) throw new Error(`no setting '${name}': every (minutes), healers, perDay or updates`);
+    if (!s) throw new Error(`no setting '${name}': every (minutes), healers, perDay, autoFix or updates`);
     if (!Number.isInteger(n) || n < s.min || n > s.max) throw new Error(`${s.what} must be a whole number from ${s.min} to ${s.max}`);
     c.defaults[s.key] = n;
   }
   if (updates) delete c.defaults.patrolUpdates; else if (updates === false) c.defaults.patrolUpdates = "off";
+  if (autoFix) delete c.defaults.patrolAutoFix; else if (autoFix === false) c.defaults.patrolAutoFix = "off";
   d.save(c);
   if (updates) d.goOn();
   const says = updates === undefined ? [] : [updates ? "A develop build updates itself to the newest develop." : "Nothing is installed by itself any more. By hand: squadrant update --develop."];
-  return { message: [...all.map(([name, n]) => SETTINGS[name].says(n)), ...says].join(" ") };
+  const fix = autoFix === undefined ? [] : [autoFix ? "Auto fix is on, within the limits as they were." : "Auto fix is off. No new healer starts; healers at work finish. The limits are kept."];
+  return { message: [...all.map(([name, n]) => SETTINGS[name].says(n)), ...fix, ...says].join(" ") };
 }
 
 export const realSwitch: SwitchDeps = {

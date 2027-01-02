@@ -8,7 +8,7 @@ import {
   crewSettles, isLinkedWorktree, plannerScope, reportFault, SILENT_CREW_MS, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
-  type ContextBudget, type PlannerOp, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes, patrolHealers, patrolHealsPerDay } from "@squadrant/shared";
+  type ContextBudget, type PlannerOp, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes, patrolHealers, patrolHealsPerDay, patrolAutoFix } from "@squadrant/shared";
 import { isOverloaded, privateIn, readRunState, type CleanNames } from "@squadrant/patrol";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
@@ -351,7 +351,7 @@ export function createPlanner(deps: PlannerDeps) {
   const healer = createHealer({
     store, stateRoot: deps.stateRoot, ...(deps.patrolReports ? { reports: deps.patrolReports } : {}), now: deps.now, log: deps.log, view,
     on: () => patrolOn(deps.config()), project: sourceProject,
-    limits: () => ({ healers: patrolHealers(deps.config()), perDay: patrolHealsPerDay(deps.config()) }),
+    limits: () => ({ healers: patrolHealers(deps.config()), perDay: patrolHealsPerDay(deps.config()), autoFix: patrolAutoFix(deps.config()) }),
     held(project) {
       const paused = auto.pausedUntil(), full = plannerSettings(deps.config()).sessions, machine = deps.host()?.load?.();
       if (deps.now() < paused) return `the model API is in trouble; nothing new starts before ${new Date(paused).toTimeString().slice(0, 5)}`;

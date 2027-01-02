@@ -28,7 +28,7 @@ export function patrolPanel(o: { cliBin: string; reveal(path: string): unknown; 
         case "ignore": return patrolAct({ type: "ignore", fault: text("fault"), why: text("why") }, who, d());
         case "set": {
           const n = (k: string) => (typeof input[k] === "number" ? { [k]: input[k] as number } : {});
-          return patrolAct({ type: "set", ...n("every"), ...n("healers"), ...n("perDay"), ...(typeof input.updates === "boolean" ? { updates: input.updates } : {}) }, who, d());
+          return patrolAct({ type: "set", ...n("every"), ...n("healers"), ...n("perDay"), ...(typeof input.updates === "boolean" ? { updates: input.updates } : {}), ...(typeof input.autoFix === "boolean" ? { autoFix: input.autoFix } : {}) }, who, d());
         }
         case "back": return patrolAct({ type: "back", ...(input.confirm === true ? { confirm: true } : {}) }, who, d());
         case "heal": return patrolAct({ type: "heal", fault: text("fault") }, who, d());
