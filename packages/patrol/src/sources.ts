@@ -3,7 +3,7 @@
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Refusal } from "./refusals.js";
-import { isAway, notAFault, outsideAway } from "./rules.js";
+import { isAway, noAnswer, notAFault, outsideAway, wordsOf } from "./rules.js";
 import { patrolInbox, reportDamaged, type FaultArea, type FaultEntry, type PlannerEvent } from "@squadrant/shared";
 
 /** By file: which file it was (a rotated log is another one) and the byte the next run starts at. */
@@ -111,6 +111,11 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
       closeSync(fd);
     }
   }
+  /** No fault, but shown: a request that got no answer for a reason we do not know. */
+  const look = (of: Omit<FaultEntry, "what">, text: string, lines: string[]): void => {
+    const what = noAnswer(text);
+    if (what) seen.push({ entry: { ...of, what, look: "no-answer" }, lines, ...version });
+  };
   const json = <T>(l: string, area: FaultArea, what: string): T | undefined => {
     try { return JSON.parse(l) as T; } catch { /* harmless: it is put into the list here, not lost */ seen.push({ entry: { at: o.now, area, what, first: true }, ...version }); return undefined; }
   };
@@ -125,8 +130,11 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
     const damaged = "a damaged report in the inbox of Patrol";
     const entry = json<FaultEntry>(readFileSync(file, "utf-8"), "patrol", damaged);
     if (!entry) continue;
-    if (entry.area && entry.what) { if (!outsideAway(entry)) seen.push({ entry, ...version }); }
-    else seen.push({ entry: { at: o.now, area: "patrol", what: damaged }, ...version });
+    if (entry.area && entry.what) {
+      const { error: _error, first: _first, what: _what, ...of } = entry;
+      if (!outsideAway(entry)) seen.push({ entry, ...version });
+      else look(of, wordsOf(entry), [wordsOf(entry)]);
+    } else seen.push({ entry: { at: o.now, area: "patrol", what: damaged }, ...version });
   }
 
   // ── the planner's failures ──
@@ -143,9 +151,11 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
       const still = stands(e);
       if (still) seen.push({ entry: { ...of, area: still.area, what: still.what, first: true, ...(still.asked ? { asked: true } : {}) }, ...(still.lines ? { lines: still.lines } : {}), ...version });
       const kind = PLANNER_FAILURES[e.kind];
+      const said = [`${e.task ? `card ${e.task}: ` : ""}${e.text}`];
+      if (e.kind === "workflow.sent-back" || e.kind === "report.refused") look({ ...of, area: "done-steps" }, e.broke ?? e.text, said);
       if (!kind || REPORTED.test(e.text) || (e.kind === "plan.reviewed" && !/: no answer \(try /.test(e.text))) continue;
       // A lost message is lost, whatever its text.
-      if (kind.area !== "messages" && notAFault(e.text)) continue;
+      if (kind.area !== "messages" && notAFault(e.text)) { look({ ...of, area: kind.area }, e.text, said); continue; }
       seen.push({ entry: { ...of, area: kind.area, what: e.text, ...(kind.first ? { first: true } : {}) }, ...version });
     }
   }
@@ -155,9 +165,11 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
     const e = json<{ ts: number; event: string; carried?: boolean; incident?: { subject?: string; reason?: string; message?: string } }>(l, "agents", "a damaged line in the incidents");
     const i = e?.incident;
     if (!e || e.event !== "open" || e.carried || !i?.subject || /^(?:machine|network)$/.test(i.subject) || /network/i.test(i.reason ?? "")) continue;
-    if (notAFault(`${i.reason ?? ""} ${i.message ?? ""}`)) continue;
     const project = /^session:([^/]+)\//.exec(i.subject)?.[1];
-    seen.push({ entry: { at: e.ts, area: "agents", what: i.message ?? i.reason ?? i.subject, ...(project ? { project } : { raw: true }) }, ...version });
+    const words = `${i.reason ?? ""} ${i.message ?? ""}`;
+    const of = { at: e.ts, area: "agents" as const, ...(project ? { project } : { raw: true }) };
+    if (notAFault(words)) { look(of, words, [words]); continue; }
+    seen.push({ entry: { ...of, what: i.message ?? i.reason ?? i.subject }, ...version });
   }
 
   // ── the daemon log ──
@@ -169,12 +181,15 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
     const what = m ? m[2] : l;
     const at = m ? Date.parse(m[1]) : o.now;
     const area = LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon";
+    const context = () => [...log.before, ...log.fresh.slice(0, i)].slice(-5).concat(log.fresh.slice(i, i + 6));
+    const elsewhere = [...LOG_NOT_OURS, ...LOG_TWICE].some((re) => re.test(l));
+    if (noAnswer(l) && !elsewhere && taken < MAX_LOG_FAULTS) { taken++; look({ at, area, raw: true }, l, context()); }
     if (!LOG_FAILURE.test(l) && !notAFault(l) && !/^\s/.test(l)) plain.push({ at, text: what, line: l, area });
-    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || [...LOG_NOT_OURS, ...LOG_TWICE].some((re) => re.test(l)) || (/Command failed: gh /.test(l) && notAFault(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
+    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || elsewhere || (/Command failed: gh /.test(l) && notAFault(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
     taken++;
     seen.push({
       entry: { at, area, what: what.slice(0, 500), raw: true },
-      lines: [...log.before, ...log.fresh.slice(0, i)].slice(-5).concat(log.fresh.slice(i, i + 6)),
+      lines: context(),
       ...version,
     });
   });

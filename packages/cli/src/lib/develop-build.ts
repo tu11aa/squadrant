@@ -40,6 +40,8 @@ function newestIn(out: string, repo: string): string {
 export function newestDevelop(repo = developRepo()): Promise<string> {
   const [git, ...args] = LOOK(repo);
   return new Promise((resolve, reject) => execFile(git, args, { timeout: 20_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => {
+    // Ended by our time limit git says nothing, and Node does not tell why.
+    if (e?.killed) e.message = e.message.replace("\n", "\noperation timed out after 20 s\n");
     if (e) return reject(e);
     try { resolve(newestIn(out, repo)); } catch (x) { reject(x); }
   }));

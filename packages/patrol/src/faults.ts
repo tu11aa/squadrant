@@ -2,13 +2,17 @@
 // is one record, so the list grows by faults, not by runs.
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { patrolRoot, reportDamaged, writeFileAtomicSync, type Fault, type FaultEntry, type FaultEvidence } from "@squadrant/shared";
+import { patrolRoot, reportDamaged, writeFileAtomicSync, type Fault, type FaultEntry, type FaultEvidence, type FaultLook } from "@squadrant/shared";
 import { faultId, kindOf, placeOf } from "./fingerprint.js";
 import { countsAtOnce } from "./rules.js";
 
 const DAY_MS = 86_400_000;
 const EVIDENCE_KEPT = 10;
 const HISTORY_KEPT = 50;
+const WORTH: Record<FaultLook, string> = {
+  cards: "worth a look: many cards hear the same", line: "worth a look: the same line in the log 500 times or more in a day",
+  "no-answer": "worth a look: the other side gave no answer. No fault of squadrant, but it can be a setting of this Mac",
+};
 const ID = /^f-[0-9a-f]{10}$/;
 
 export interface Extra { lines?: string[]; version?: string }
@@ -87,7 +91,7 @@ export function createFaults(stateRoot: string) {
         }
       } else if (f.state === "seen" && e.look) {
         f.state = "look";
-        f.history.push({ at: e.at, text: e.look === "line" ? "worth a look: the same line in the log 500 times or more in a day" : "worth a look: many cards hear the same" });
+        f.history.push({ at: e.at, text: WORTH[e.look] });
       } else if (f.state === "seen" && counts) {
         f.state = "fault";
         f.history.push({ at: e.at, text: countsAtOnce(e) ? "a fault at the first time" : "a fault: three times within 24 hours" });

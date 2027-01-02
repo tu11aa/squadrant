@@ -38,7 +38,7 @@ function healing(){return (S.data&&S.data.status.healing)||{};}
 /* Is there a project here that heals? */
 function heals(){return !!healing().project;}
 function nextId(){return healing().next;}
-function tags(f,links){var s=STATE[f.stand];return '<span class="b">'+esc(NAMES[f.area]||f.area)+'</span><span class="b">'+f.count+(f.stand==='look'&&f.look!=='line'?' cards':f.stand==='look'?(f.count===1?' day':' days'):f.count===1?' time':' times')+'</span>'+(f.stand==='fixing'||inLine(f)?'':'<span class="b '+s[3]+'">'+s[2]+'</span>')+(f.task?'<span class="b">seen on card '+esc(f.task)+'</span>':'')+f.projects.map(function(p){return '<span class="b soft">'+esc(p)+'</span>';}).join('')+healTags(f,links);}
+function tags(f,links){var s=STATE[f.stand];return '<span class="b">'+esc(NAMES[f.area]||f.area)+'</span><span class="b">'+f.count+(f.stand==='look'&&f.look!=='line'&&f.look!=='no-answer'?' cards':f.stand==='look'&&f.look==='line'?(f.count===1?' day':' days'):f.count===1?' time':' times')+'</span>'+(f.stand==='fixing'||inLine(f)?'':'<span class="b '+s[3]+'">'+s[2]+'</span>')+(f.task?'<span class="b">seen on card '+esc(f.task)+'</span>':'')+f.projects.map(function(p){return '<span class="b soft">'+esc(p)+'</span>';}).join('')+healTags(f,links);}
 /* A healer comes for it when it is its turn. A card that is stuck or was parked asks the operator itself. */
 function inLine(f){return f.stand==='fault'&&heals()&&(!f.asked||!!(f.heal&&f.heal.asked));}
 function hasRoad(f){return heals()&&(inLine(f)||(f.heal&&f.heal.task&&['fixing','merged','healed','waits'].indexOf(f.stand)>=0));}
@@ -73,7 +73,7 @@ function listHtml(){var all=S.data.faults,st=S.data.status,at=function(){var a=[
  if(S.find&&!all.length)return '<div class="offb">Nothing found for "'+esc(S.find)+'".</div>';
  return (S.find?'':macHtml(st))+(wait.length?'<div class="wait">'+wait.map(askBox).join('')+'</div>':'')+
   sec('live',heals()?'Patrol is on it':'Faults',heals()?esc(turns(st)):st.on&&healing().why?esc(healing().why):'',open.map(row).join('')||'<p class="hint">Nothing is open.</p>')+
-  (look.length?sec('eye','Worth a look','no fault: the same refusal on 3 cards or more in 7 days, or the same line in the log 500 times or more in a day',look.map(row).join('')):'')+
+  (look.length?sec('eye','Worth a look','no fault: the same refusal on 3 cards or more in 7 days, the same line in the log 500 times or more in a day, or a request that got no answer',look.map(row).join('')):'')+
   (heals()||healed.length?sec('check','Healed','<button type="button" class="btn sm ghost" data-report>'+ic('report',13)+'Report file</button>',healed.map(row).join('')||'<p class="hint">Nothing in this time.</p>'):'')+
   sec('check','Repaired by script','',fixed.map(row).join('')||'<p class="hint">Nothing in this time.</p>')+
   (shut.length?sec('x','Ended without a fix','',shut.map(row).join('')):'')+
