@@ -81,6 +81,11 @@ describe("which one is next", () => {
     expect(nextHeal(facts({ perDay: 0 })).why).toBe("healing is off (0 a day)");
     expect(nextHeal(facts({ held: "no network" }))).toEqual({ waiting: expect.any(Array), why: "no network" });
   });
+  it("none while auto fix is off, not even one that was asked for; one at work is not touched", () => {
+    const asked = heal({ asked: { at: NOW, by: "operator" }, task: undefined, starts: [], attempts: 0 });
+    expect(nextHeal(facts({ autoFix: false, heals: [asked], atWork: 1 }))).toEqual({ waiting: expect.any(Array), why: "auto fix is off" });
+    expect(nextHeal(facts({ autoFix: true })).next).toBeDefined();
+  });
   it("not one about the card of another fault: a healer that hangs starts no healer", () => {
     expect(nextHeal(facts({ faults: [fault({ id: "f-0000000002", task: "t9", projects: ["squadrant"] })], heals: [heal()] })).waiting).toEqual([]);
     expect(nextHeal(facts({ faults: [fault({ id: "f-0000000002", task: "t9", projects: ["other"] })], heals: [heal()] })).waiting).toHaveLength(1);

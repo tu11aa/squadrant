@@ -43,7 +43,7 @@ export function createPatrolTools(role: PatrolMcpRole, deps?: PatrolDeps) {
       description: [
         "One Patrol action. {\"type\":\"report\",\"what\":\"…\",\"area\"?} tells of a fault in squadrant itself; {\"type\":\"run\"} looks now; {\"type\":\"ignore\",\"fault\",\"why\"}; {\"type\":\"heal\",\"fault\"} gives it the next healer; {\"type\":\"same\",\"fault\",\"as\":\"#12 or t3\"} joins it to the ticket or card about the same problem.",
         ...(role === "task-captain" ? ["Only the healer of a fault, as its card says: {\"type\":\"cause\",\"fault\",\"is\",\"title\",\"text\",\"commit\"?} and {\"type\":\"tell-commander\",\"text\"}."] : []),
-        ...(word ? ["{\"type\":\"on\"}, {\"type\":\"off\",\"confirm\"?} {\"type\":\"set\",\"every\":minutes,\"healers\":n,\"perDay\":n,\"updates\":true|false} (updates: a develop build installs the newest develop by itself) and {\"type\":\"back\",\"confirm\"?} (put the build before the last update back) are the operator's decisions: pass their own words as `word`."] : []),
+        ...(word ? ["{\"type\":\"on\"}, {\"type\":\"off\",\"confirm\"?} {\"type\":\"set\",\"every\":minutes,\"healers\":n,\"perDay\":n,\"autoFix\":true|false,\"updates\":true|false} (autoFix false: no new healer starts, the limits are kept; updates: a develop build installs the newest develop by itself) and {\"type\":\"back\",\"confirm\"?} (put the build before the last update back) are the operator's decisions: pass their own words as `word`."] : []),
       ].join(" "),
       fields: {
         project: PROJECT, action: { type: "object" as const, description: "The action object." },

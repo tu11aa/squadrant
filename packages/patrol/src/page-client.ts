@@ -61,7 +61,9 @@ function askBox(f){var h=f.heal,w=h.waits,k=ASKS[w.kind]||ASKS.other,plan=w.kind
  (h.ticket&&/^https:\/\//.test(h.ticket.url)?'<a class="btn sm" target="_blank" rel="noreferrer" href="'+esc(h.ticket.url)+'">Ticket '+num(h.ticket.url)+'</a>':'')+
  '<button type="button" class="btn sm ghost" data-leave="'+f.id+'">'+(S.leave===f.id?'Sure? Its card is dropped':w.kind==='danger'?'Do not fix':'Leave it as it is')+'</button><button type="button" class="btn sm ghost" data-open="'+f.id+'">Details</button></div></div>';}
 function cut(s,n){return s.length>n?s.slice(0,n-1)+'…':s;}
-function turns(st){var L=st.limits,n=healing().today||0;return (L.healers===1?'one healer':L.healers+' healers')+' at a time, '+n+' of '+L.perDay+' today'+(healing().why&&healing().why!=='another healer is at work'?'. None starts now: '+healing().why:'');}
+function turns(st){var L=st.limits,n=healing().today||0;return (L.healers===1?'one healer':L.healers+' healers')+' at a time, '+n+' of '+L.perDay+' today'+(L.autoFix===false?'. Auto fix is off: no new healer starts':healing().why&&healing().why!=='another healer is at work'?'. None starts now: '+healing().why:'');}
+/* Next to "New healers a day": the switch over it, which keeps the limit. */
+function autoFixRow(st){var on=st.limits.autoFix!==false;return '<span>Auto fix</span><span class="pt-on"><button type="button" class="sw'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="Auto fix" data-autofix="'+(on?'off':'on')+'"></button>'+(on?'On':'Off')+'</span><span class="h">'+(on?'Off starts no new healer. Healers already at work finish, and the limit below is kept.':'No new healer starts, also not one you ask for: it waits in line. Healers already at work finish. The limit below is kept for when it is on again.')+'</span>';}
 var ORDER={fixing:0,merged:1,fault:2,seen:3};
 /* The build this Mac runs, and the way back from it. */
 function macHtml(st){var u=st.update,m=S.data.mac;if(!u||!m)return '';
@@ -81,6 +83,7 @@ function listHtml(){var all=S.data.faults,st=S.data.status,at=function(){var a=[
 function limit(id,label,min,max,v,unit,says){return '<label for="'+id+'">'+label+'</label><span><input class="in" id="'+id+'" data-limit="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+v+'">'+unit+'</span><span class="h">'+says+'</span>';}
 function settingsHtml(st){return sec('hard','Limits','','<div class="kv">'+
   limit('healers','Healers at once',1,3,st.limits.healers,'','The rest wait in the list, the worst first.')+
+  autoFixRow(st)+
   limit('perDay','New healers a day',0,20,st.limits.perDay,'','Every one that starts counts. 0: nothing is healed. Faults are still collected after that.')+
   limit('every','Look for hanging work every',5,240,st.everyMinutes,' min','Everything else is seen within a minute.')+
   (st.update&&['release','not-npm'].indexOf(st.update.is)<0?'<span>Update by itself</span><button type="button" class="sw'+(st.updates?' on':'')+'" role="switch" aria-checked="'+!!st.updates+'" aria-label="Update by itself" data-updates="'+(st.updates?'off':'on')+'"></button><span class="h">To the newest develop: at once when the daemon stays the same, else at a quiet moment and at most once in 4 hours. A build that does not run is taken back.</span>':'')+
@@ -94,7 +97,7 @@ function draw(){
  $('bar').hidden=!faults;
  var key=S.when+'|'+(S.when==='range');if(drawn.barKey!==key){drawn.barKey=key;drawn.bar=undefined;put('bar',barHtml());}
  $('says').textContent=says();
- if(!faults){if(drawn.view!=='settings'){drawn.view='settings';drawn.list=undefined;}var ae=document.activeElement,held=ae&&$('list').contains(ae),sw=held&&ae.hasAttribute('data-updates');if((!held||ae.tagName!=='INPUT')&&put('list',settingsHtml(st))&&sw)document.querySelector('.kv [data-updates]').focus();return;}
+ if(!faults){if(drawn.view!=='settings'){drawn.view='settings';drawn.list=undefined;}var ae=document.activeElement,held=ae&&$('list').contains(ae),sw=held&&['data-updates','data-autofix'].filter(function(a){return ae.hasAttribute(a);})[0];if((!held||ae.tagName!=='INPUT')&&put('list',settingsHtml(st))&&sw)document.querySelector('.kv ['+sw+']').focus();return;}
  drawn.view='faults';
  put('list',(st.on?'':'<div class="offb">Patrol is off. Faults are not collected, repaired or healed. What was collected stays.</div>')+listHtml());
 }
@@ -139,6 +142,7 @@ document.addEventListener('click',function(e){var t=e.target.closest?e.target:e.
  if(q('data-run')){S.running=(S.data.status.lastRun||{}).at||1;draw();return act('run').then(function(r){if(!r.ok){S.running=0;say(r.message);draw();}});}
  if(q('data-sw')){var on=!S.data.status.on;return act('switch',{on:on}).then(function(r){if(!r.ok&&r.open){S.sure=r.message;return draw();}done(r);});}
  if(v=q('data-updates'))return act('set',{updates:v==='on'}).then(function(r){drawn.list=undefined;done(r);});
+ if(v=q('data-autofix'))return act('set',{autoFix:v==='on'}).then(function(r){drawn.list=undefined;done(r);});
  if(q('data-back')){S.back={to:S.data.mac.back,says:'It is swapped in from the folder beside the installed one, and nothing is updated by itself any more until you say so.'};return draw();}
  if(q('data-back-yes')){var sure=!!S.back.sure;return act('back',{confirm:sure}).then(function(r){if(!r.ok&&r.open){S.back.says=r.message;S.back.sure=1;return draw();}S.back=null;draw();done(r);});}
  if(q('data-back-no')){S.back=null;return draw();}
