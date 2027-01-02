@@ -1,6 +1,6 @@
 // What the tab, the CLI and MCP read: Patrol's state, and one fault as a reader may see it.
 import { FAULT_AREAS, type Fault, type FaultArea, type FaultEvidence } from "@squadrant/shared";
-import { wantsHealer } from "./queue.js";
+import { AUTO_FIX_OFF, wantsHealer } from "./queue.js";
 import type { HealedFault, HealState } from "./heals.js";
 import { readRunState } from "./run.js";
 import type { UpdateView } from "./update.js";
@@ -24,7 +24,7 @@ export interface PatrolStatus {
   line: number;
   /** Open faults on a card that asks the operator already: no healer by itself. */
   asked: number;
-  limits: { healers: number; perDay: number };
+  limits: { healers: number; perDay: number; autoFix?: boolean };
   healing?: HealState;
   /** The build this Mac runs and whether it follows develop; nothing where no daemon is registered. */
   update?: UpdateView;
@@ -42,9 +42,17 @@ export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: 
     on: o.on, everyMinutes: o.everyMinutes,
     ...(state ? { lastRun: state.last } : {}), ...(state?.lookedAt ? { lookedAt: state.lookedAt } : {}), ...(state?.offline ? { offline: true as const } : {}),
     open: open.length, seen: at("seen").length, look: at("look").length, waits: at("waits").length, fixing: at("fixing").length, line: o.faults.filter((f) => wantsHealer(f, f.heal)).length, asked: at("fault").filter((f) => f.asked && !f.heal?.asked).length,
-    limits: o.limits, ...(o.healing ? { healing: o.healing } : {}), ...(o.update ? { update: o.update, updates: !!o.updates } : {}),
+    limits: o.limits, ...(o.healing ? { healing: withSwitch(o.healing, o.limits.autoFix) } : {}), ...(o.update ? { update: o.update, updates: !!o.updates } : {}),
     areas: FAULT_AREAS.map((area) => ({ area, open: open.filter((f) => f.area === area).length })),
   };
+}
+
+/** The switch counts at once; what the daemon wrote before it was turned may be old. */
+function withSwitch(h: HealState, autoFix?: boolean): HealState {
+  if (autoFix === false) return { ...h, why: AUTO_FIX_OFF };
+  if (h.why !== AUTO_FIX_OFF) return h;
+  const { why: _why, ...rest } = h;
+  return rest;
 }
 
 /** Who reads: the operator sees all of it; an agent its own project in full, of another one only kind and time. */

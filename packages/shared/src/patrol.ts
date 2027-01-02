@@ -126,6 +126,8 @@ export const HEALS_PER_DAY_MAX = 20;
 export const patrolHealers = (config: SquadrantConfig): number => between(config.defaults.patrolHealers, 1, HEALERS_MAX, 1);
 /** Healers started on one day, whatever came of them; 0: none. */
 export const patrolHealsPerDay = (config: SquadrantConfig): number => between(config.defaults.patrolHealsPerDay, 0, HEALS_PER_DAY_MAX, 5);
+/** Off: no new healer starts; the limit of a day is kept for when it is on again. */
+export const patrolAutoFix = (config: SquadrantConfig): boolean => config.defaults.patrolAutoFix !== "off";
 
 /** On a develop build Patrol installs the newest develop by itself. A release never does. */
 export const patrolUpdates = (config: SquadrantConfig): boolean => config.defaults.patrolUpdates !== "off";
