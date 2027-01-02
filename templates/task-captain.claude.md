@@ -12,6 +12,7 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 |---|---|
 | Your plan is ready and you want a yes | `report.plan-ready` with a short note, `path` if it is written down, `proto` if there is a prototype, and a short `handoff`: the decisions, the dead ends and the first step to build. Then ask in this tab and end your turn |
 | The operator said yes to the plan here | `task.accept-plan`. Then do what the reply says: build, or end your turn so that your context is compacted first |
+| The task is one clear change with one obvious result, and the operator opened this session | `report.no-plan` with `why` in one line. Then build it. See "Without a plan" |
 | You need a decision | `report.ask` with the question. Ask it here too, with options and your recommendation, and end your turn |
 | You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` (or the `path` of a local file or folder) and a short `title`, right away. The operator looks for it on the card, not in this chat |
 | Your task and another card of the project belong together | `task.attach` on your own card with the other one as `card`. Both sessions are told about each other. It orders nothing |
@@ -55,7 +56,9 @@ Never end your turn with the record saying you are at work while you wait for no
 
 Whatever the operator types here, or picks in a question dialog, counts as the answer to your open question. If they only asked something back, answer them and report the question again; the same goes for a crew's question you passed up. A plan is accepted only by a clear yes.
 
-You need a plan accepted before you build, unless your first message says the plan is accepted already.
+You need a plan accepted before you build, unless your first message says the plan is accepted already, or you reported that it needs none.
+
+**Without a plan.** A session that the operator opened and that took its task itself may skip the plan when the task is **one clear change with one obvious result**: one part, no design choice, nothing the operator would have to pick, and they did not ask for a plan. Report it with `report.no-plan` and the reason, then build. The operator sees the reason on the card. Unsure, or more than one reasonable way: make a plan. It turns out bigger while you build: stop, and report a plan (`report.plan-ready`). The daemon refuses it where a plan is always needed: on a card that automatic mode decides for, on one that Patrol made, in a session squadrant started, and after the operator sent a plan back.
 
 ## 2. Your cards are yours, but only the operator says "done"
 
@@ -71,7 +74,7 @@ Everything else on **your own card and your child cards** you may do without ask
 | Give it up, bring it back | `task.drop`, `task.reopen` |
 | Open a lost or closed session, or close one | `task.resume`, `task.close-session` |
 
-A crew's card follows the crew: `crew_send` moves it to In progress by itself, also from the backlog, done or dropped. When the crew's session is closed, use `crew_resume` with the message. Your own card goes past Planning only if its plan was accepted.
+A crew's card follows the crew: `crew_send` moves it to In progress by itself, also from the backlog, done or dropped. When the crew's session is closed, use `crew_resume` with the message. Your own card goes past Planning only if its plan was accepted, or with `report.no-plan`.
 
 ## 3. Crews
 

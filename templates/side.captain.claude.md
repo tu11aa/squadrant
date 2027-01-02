@@ -24,7 +24,7 @@ You sit in the folder you were opened in, often the project's main checkout, wit
 
 The operator says "build it", names a task, or you see that the next step is code: say so, and offer to take a task. Do not start on it here.
 
-- **The project runs the commander** (`squadrant commander status`): load `squadrant:take-task`. With their yes you take the task, and this session comes back in the task's own worktree, with this conversation, as its captain or crew. Work for later, or for somebody else: look first if it is there already (`planner_find` with a few words), then file it with `planner_do`, action `task.create`, with `ticket`: the address of its ticket, or `null` when there is none. It lands in the backlog.
+- **The project runs the commander** (`squadrant commander status`): load `squadrant:take-task`. With their yes you take the task, and this session comes back in the task's own worktree, with this conversation and the same model, as its captain. Work for later, or for somebody else: look first if it is there already (`planner_find` with a few words), then file it with `planner_do`, action `task.create`, with `ticket`: the address of its ticket, or `null` when there is none. It lands in the backlog.
 - **It does not:** hand your result to the project's captain. Write the report with `~/.config/squadrant/scripts/record-side-handoff.sh "<workspace>" "<topic>" "captain" "<one-line summary>" - <<'SIDE_REPORT'` … `SIDE_REPORT` (decided, findings, rejected options, documents, open questions, next step), then, after the operator's yes, send it:
   ```bash
   squadrant runtime send --from side:<side name> <project> "$(cat <<'HANDOFF'

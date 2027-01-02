@@ -29,7 +29,7 @@ export type McpRole = "crew" | "captain" | PlannerMcpRole | "other";
 /** Crew wins over captain; anything unrecognised (thread, side, plain) is "other" and gets no tools. */
 export function mcpRole(env: NodeJS.ProcessEnv = process.env): McpRole {
   if (env.SQUADRANT_CREW_TASK_ID) return "crew";
-  if (env.SQUADRANT_PLANNER_TASK) return env.SQUADRANT_PLANNER_ROLE === "captain" ? "task-captain" : "task-crew";
+  if (env.SQUADRANT_PLANNER_TASK) return "task-captain";
   if (env.SQUADRANT_SIDE_ROLE === "captain") return "open-captain";
   if (env.SQUADRANT_ROLE !== "captain") return "other";
   return env.SQUADRANT_COMMANDER === "1" ? "commander" : "captain";
@@ -328,9 +328,7 @@ const childSpawn = (t: CaptainTool): CaptainTool => ({
 });
 
 function toolsFor(role: Exclude<McpRole, "crew" | "other">, env: NodeJS.ProcessEnv): CaptainTool[] {
-  // A session that took a task as a crew has the CLI.
-  const patrol = role === "task-crew" ? [] : (createPatrolTools(role) as unknown as CaptainTool[]);
-  return [...roleTools(role, env), ...patrol];
+  return [...roleTools(role, env), ...(createPatrolTools(role) as unknown as CaptainTool[])];
 }
 
 function roleTools(role: Exclude<McpRole, "crew" | "other">, env: NodeJS.ProcessEnv): CaptainTool[] {
@@ -341,7 +339,6 @@ function roleTools(role: Exclude<McpRole, "crew" | "other">, env: NodeJS.Process
   }
   const own = createPlannerTools(role) as unknown as CaptainTool[];
   if (role === "commander") return [...own, CAPTAIN_OPEN, ...CAPTAIN_TOOLS.filter((t) => COMMANDER_KEEPS.has(t.name))];
-  if (role === "task-crew") return [...own, ...CAPTAIN_TOOLS.filter((t) => t.name === "rules_search")];
   return [...own, ...CAPTAIN_TOOLS.filter((t) => TASK_CAPTAIN_KEEPS.has(t.name)).map((t) => (t.name === "crew_spawn" ? childSpawn(t) : t))];
 }
 

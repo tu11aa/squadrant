@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { PLANNER_MOVES, type PlannerColumn } from "@squadrant/shared";
+import { PLANNER_MOVES, type PlannerActor, type PlannerColumn } from "@squadrant/shared";
 import { parseAction, parseActor } from "../action.js";
-import { captain, CMD, crewRecord, OP, world } from "./helpers.js";
+import { captain, CMD, crewRecord, OP, REVIEWED, world } from "./helpers.js";
 
 const kinds = (x: ReturnType<typeof world>, task: string) => x.store.events("alpha", { task }).map((e) => e.kind);
 
@@ -557,19 +557,95 @@ describe("two levels", () => {
 
 describe("own sessions", () => {
   const ref = { sessionId: "own-1", agent: "claude", cwd: "/w", surfaceId: "s", workspaceId: "w" };
-  it("takes a new task as a captain and is restarted into the role", () => {
+  const me = { role: "session", via: "cli", sessionId: "own-1" } as const;
+  const takes = (x: ReturnType<typeof world>, what: { id?: string; title?: string }, sessionId = "own-1") =>
+    x.act({ type: "session.take", ...what, ...ref, sessionId }, { ...me, sessionId });
+  /** What the runtime does next: the session is restarted into its role, with the same conversation or a new one. */
+  const restarted = (x: ReturnType<typeof world>, id: string, sessionId = "own-1", startedBy: PlannerActor = { ...me, sessionId }) => {
+    x.engine.internal.holder("alpha", id, { role: "captain", name: `${id}-x`, side: `${id}-x`, agent: "claude", sessionId, startedBy, startedAt: x.w.now });
+    x.engine.internal.stepOk("alpha", id, "start"); x.engine.internal.stepOk("alpha", id, "pickup"); x.w.lights[id] = "working";
+  };
+  it("takes a new task as its captain and is restarted into the role; nobody judges how hard it is (t73)", () => {
     const x = world();
-    const r = x.act({ type: "session.take", as: "captain", title: "Big thing", why: "many parts", ...ref }, { role: "session", via: "cli", sessionId: "own-1" });
+    const r = takes(x, { title: "Big thing" });
     expect(r.effects).toEqual([{ kind: "into-role", project: "alpha", task: "t1" }]);
-    expect(x.get("t1")).toMatchObject({ stage: "planning", holder: { role: "captain", sessionId: "own-1", pane: { workspaceId: "w", surfaceId: "s" } }, difficulty: "hard" });
+    expect(r.message).toMatch(/as its captain/);
+    expect(x.get("t1")).toMatchObject({ stage: "planning", holder: { role: "captain", sessionId: "own-1", pane: { workspaceId: "w", surfaceId: "s" } } });
+    expect(x.get("t1").difficulty).toBeUndefined();
   });
-  it("takes a backlog task, but not one another session holds", () => {
+  it("takes a backlog task, also an easy one, as its captain, but not one another session holds", () => {
     const x = world();
-    x.act({ type: "task.create", title: "A" });
-    x.act({ type: "session.take", as: "crew", id: "t1", ...ref }, { role: "session", via: "cli" });
-    expect(x.get("t1").stage).toBe("progress");
+    x.act({ type: "task.create", title: "A", difficulty: "easy", why: "one line" });
+    takes(x, { id: "t1" });
+    expect(x.get("t1")).toMatchObject({ stage: "planning", difficulty: "easy", difficultyWhy: "one line", holder: { role: "captain" } });
     x.engine.internal.stepOk("alpha", "t1", "pickup"); x.w.lights.t1 = "idle";
-    expect(() => x.act({ type: "session.take", as: "crew", id: "t1", ...ref, sessionId: "own-2" }, { role: "session", via: "cli" })).toThrow(/is held by crew/);
+    expect(() => takes(x, { id: "t1" }, "own-2")).toThrow(/is held by captain/);
+  });
+  it("does not take a step of another card: the refusal names that card, and nothing is written (t73)", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "Returns flow" }); x.act({ type: "task.create", title: "API", parent: "t1", step: "1" });
+    const before = x.get("t2");
+    expect(() => takes(x, { id: "t2" })).toThrow('t2 is a step of t1 "Returns flow"; a step is built by a crew of that card\'s captain. Take t1, or have t2 started by its captain.');
+    expect(x.get("t2")).toEqual(before);
+  });
+
+  describe("building without a plan (t73)", () => {
+    const skip = (x: ReturnType<typeof world>, id = "t1", sessionId = "own-1") => x.act({ type: "report.no-plan", id, why: "one label changes" }, { role: "captain", via: "mcp", task: id, sessionId });
+    const taken = () => { const x = world(); takes(x, { title: "Rename a label" }); restarted(x, "t1"); return x; };
+    it("the captain the operator made says why, and the card is in work with the reason on it", () => {
+      const x = taken();
+      expect(skip(x).message).toMatch(/Build it now/);
+      expect(x.get("t1")).toMatchObject({ stage: "progress", plan: { note: "", skipped: "one label changes", acceptedAt: expect.any(Number) } });
+      expect(x.store.events("alpha").at(-1)).toMatchObject({ kind: "plan.skipped", text: "Builds without a plan: one label changes" });
+      expect(x.card("t1").waiting).toBeUndefined();
+      // It turned out bigger: a plan as always.
+      x.act({ type: "report.plan-ready", id: "t1", note: "three steps" }, captain("t1"));
+      expect(x.card("t1")).toMatchObject({ stage: "planning", waiting: { kind: "plan" } });
+      expect(x.get("t1").plan!.skipped).toBeUndefined();
+    });
+    it("holds after its own session is closed and reopened, and not for another session", () => {
+      const x = taken(); skip(x);
+      restarted(x, "t1");
+      expect(x.get("t1")).toMatchObject({ stage: "progress", plan: { skipped: "one label changes" } });
+      restarted(x, "t1", "new-1", { role: "daemon", via: "daemon" });
+      expect(x.get("t1").stage).toBe("planning"); expect(x.get("t1").plan).toBeUndefined();
+
+      const y = taken(); skip(y);
+      y.act({ type: "task.move", id: "t1", to: "backlog" }); y.w.lights.t1 = "closed";
+      takes(y, { id: "t1" }, "own-2");
+      expect(y.get("t1").stage).toBe("planning"); expect(y.get("t1").plan).toBeUndefined();
+    });
+    it("is refused for a captain the commander or a rule started", () => {
+      const x = world();
+      x.act({ type: "task.create", title: "A" }); x.act({ type: "task.start", id: "t1", as: "captain" }); restarted(x, "t1", "own-1", { role: "daemon", via: "daemon" });
+      expect(() => skip(x)).toThrow(/only the captain of a session the operator opened/);
+      expect(x.get("t1").stage).toBe("planning");
+    });
+    it("is refused while a plan waits, after one was sent back, and once it is in work", () => {
+      const x = taken();
+      x.act({ type: "report.plan-ready", id: "t1", note: "three steps" }, captain("t1"));
+      expect(() => skip(x)).toThrow(/a plan of t1 waits for the operator/);
+      x.act({ type: "task.revise-plan", id: "t1", comment: "two steps" });
+      expect(() => skip(x)).toThrow(/sent the plan of t1 back/);
+      x.act({ type: "report.plan-ready", id: "t1", note: "two steps" }, captain("t1")); x.act({ type: "task.accept-plan", id: "t1" });
+      expect(() => skip(x)).toThrow(/t1 is in In progress, not in Planning/);
+    });
+    it("is refused for a card that Patrol made, and for anyone but its session", () => {
+      const x = taken();
+      expect(() => x.act({ type: "report.no-plan", id: "t1", why: "x" })).toThrow(/comes from the session/);
+      x.store.put({ ...x.get("t1"), fault: { id: "f-1" } as never });
+      expect(() => skip(x)).toThrow(/Patrol made t1/);
+    });
+    it("is refused on a card automatic mode decides for, which forgets an earlier one when it starts it again", () => {
+      const x = taken(); skip(x);
+      x.act({ type: "task.move", id: "t1", to: "backlog" }); x.w.lights.t1 = "closed";
+      x.act({ type: "goal.create", text: "G", horizon: "week" }); x.act({ type: "task.link", id: "t1", goal: "g1" }); x.act({ type: "goal.order", id: "g1", order: "t1" });
+      x.w.workflow = REVIEWED; x.act({ type: "mode.set", mode: "automatic" }); x.act({ type: "goal.include", id: "g1", go: true });
+      x.act({ type: "task.start", id: "t1" });
+      expect(x.get("t1").stage).toBe("planning"); expect(x.get("t1").plan).toBeUndefined();
+      restarted(x, "t1");
+      expect(() => skip(x)).toThrow(/automatic mode decides for t1/);
+    });
   });
   it("a session without a task can be made one, or ignored", () => {
     const x = world();

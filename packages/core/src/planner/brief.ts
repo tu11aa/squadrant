@@ -36,6 +36,7 @@ export function planLines(t: PlannerTask): string[] {
   const p = t.plan;
   return [
     ...(p?.acceptedAt && p.note ? [`Accepted plan: ${p.note}${p.path ? ` (${p.path})` : ""}${p.proto ? `, prototype ${p.proto}` : ""}`] : []),
+    ...(p?.skipped ? [`You build it without a plan, as you reported: ${p.skipped}`] : []),
     ...(p?.handoff ? [`Handoff from planning: ${p.handoff}`] : []),
   ];
 }

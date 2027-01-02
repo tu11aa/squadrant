@@ -74,11 +74,11 @@ it("closing one never removes a crew's worktree of the same name", async () => {
   expect(fs.existsSync(path.join(crews, ".git"))).toBe(true);
 });
 
-it("a session that took a task as a crew gets its tidied worktree back when it is reopened", async () => {
+it("a session that took a task gets its tidied worktree back when it is reopened", async () => {
   const x = setup();
   const cwd = path.join(repo, ".worktrees", "p-t1-x");
   execFileSync("git", ["-C", repo, "branch", "crew/t1-x"], { stdio: "pipe" });
-  writeSideRecord(stateDir, record({ name: "t1-x", role: "crew", plannerTask: "t1", cwd, branch: "crew/t1-x" }));
+  writeSideRecord(stateDir, record({ name: "t1-x", plannerTask: "t1", cwd, branch: "crew/t1-x" }));
   await runSideResume({ project: "p", name: "t1-x" }, config(), x.deps);
   expect(fs.existsSync(path.join(cwd, ".git"))).toBe(true);
 });

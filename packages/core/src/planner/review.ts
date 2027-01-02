@@ -2,7 +2,7 @@
 // t86: every finding has a level. The answer only says what was found; what follows from it is in rounds.ts.
 import { createHash } from "node:crypto";
 import { DANGERS } from "@squadrant/patrol";
-import { FINDING_LEVELS, type PlannerDecision, type PlannerFinding, type PlannerFindingLevel, type PlannerLastReview, type PlannerUnsure, type RoleAssignment } from "@squadrant/shared";
+import { FINDING_LEVELS, modelRank, type PlannerDecision, type PlannerFinding, type PlannerFindingLevel, type PlannerLastReview, type PlannerUnsure, type RoleAssignment } from "@squadrant/shared";
 import { findingParts, findingSays, type EarlierSaid, type FoundSaid, type RoundSaid, type SecondWord } from "./rounds.js";
 
 export interface ReviewCard { id: string; title: string; text: string; doneWhen?: string; unsure?: PlannerUnsure; plan?: string; decided?: PlannerDecision[]; /** Patrol made it for a fault: the reviewer says if the fix is safe. */ fault?: boolean }
@@ -45,8 +45,7 @@ export function reviewerFor(roles: { reviewer?: RoleAssignment; crew?: RoleAssig
   return roles?.reviewer ?? (builder?.model && builder.agent !== "gemini" && (builder.backend ?? "native") === "native" ? builder : roles?.crew ?? { agent: "claude" });
 }
 
-const RANK = ["haiku", "sonnet", "opus", "fable"];
-const rankOf = (m: ReviewModel) => (m.agent === "claude" ? RANK.findIndex((r) => m.model?.includes(r)) : -1);
+const rankOf = (m: ReviewModel) => (m.agent === "claude" ? modelRank(m.model) : -1);
 const nameOf = (m: ReviewModel) => `${m.agent} ${m.model ?? "(its default model)"}`;
 
 /** Who reviewed, and whether that is, or may be, a weaker model than the builder's. */

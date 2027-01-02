@@ -49,7 +49,8 @@ export function createClaudeDriver(): AgentDriver {
       }
 
       if (opts.model) {
-        cmd += ` --model ${opts.model}`;
+        // `opus[1m]` is a file pattern to the shell.
+        cmd += ` --model ${/^[\w.:/-]+$/.test(opts.model) ? opts.model : posixQuote(opts.model)}`;
       }
 
       if (opts.thinking) {

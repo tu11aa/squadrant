@@ -205,7 +205,7 @@ describe("starting", () => {
   it("restarts the operator's own session into its role instead of opening a second one", async () => {
     const a = setup();
     const ref = { sessionId: "own", agent: "claude", cwd: "/w/alpha", workspaceId: "w", surfaceId: "f" };
-    const take = { type: "session.take", as: "captain", title: "Mine", ...ref };
+    const take = { type: "session.take", title: "Mine", ...ref };
     await expect(a.act(take, { role: "session", via: "cli" })).rejects.toThrow(/no running session own/);
     a.s.sessions = [{ ...ref, cwd: "/elsewhere", activity: "busy" }];
     await expect(a.act(take, { role: "session", via: "cli" })).rejects.toThrow(/outside alpha/);
@@ -229,14 +229,14 @@ describe("starting", () => {
     const settle = () => new Promise((r) => { setTimeout(r, 5); });
     // A captain without a task is nobody's loose end, and may take one.
     expect(a.planner.board().loose).toEqual([]);
-    await a.act({ type: "session.take", as: "captain", title: "Mine", ...ref }, { role: "session", via: "cli" });
+    await a.act({ type: "session.take", title: "Mine", ...ref }, { role: "session", via: "cli" });
     await settle();
     expect([a.s.calls, a.s.intoRole]).toEqual([["place t1"], []]);
     ready(); await settle();
     expect(a.s.intoRole).toEqual(["t1"]);
 
     a.s.sessions = [{ ...ref, sessionId: "two", activity: "busy" }];
-    await a.act({ type: "session.take", as: "captain", title: "Other", ...ref, sessionId: "two" }, { role: "session", via: "cli" });
+    await a.act({ type: "session.take", title: "Other", ...ref, sessionId: "two" }, { role: "session", via: "cli" });
     await settle();
     await a.act({ type: "task.drop", id: "t2" });
     ready(); await settle();
@@ -650,12 +650,20 @@ describe("a task that is over closes its session", () => {
     const a = setup();
     const ref = { sessionId: "mine", agent: "claude", cwd: "/w/alpha", workspaceId: "w", surfaceId: "f" };
     a.s.sessions = [{ ...ref, activity: "idle" }];
-    await a.act({ type: "session.take", as: "captain", title: "Mine", ...ref }, { role: "session", via: "cli" });
+    await a.act({ type: "session.take", title: "Mine", ...ref }, { role: "session", via: "cli" });
     a.planner.holder("alpha", "t1", { role: "captain", name: "t1-mine", side: "t1-mine", agent: "claude", sessionId: "mine", cwd: "/w/alpha" }, true);
     a.planner.intoRoleDone("alpha", "t1");
     a.s.activity[taskPaneKey("alpha", "t1")] = "idle";
     return a;
   }
+
+  it("says that the operator opened its session only as long as it is that conversation (t73)", async () => {
+    const a = await restartedInPlace();
+    const by = () => a.planner.task("alpha", "t1")!.holder!.startedBy.role;
+    const again = (sessionId: string) => a.planner.holder("alpha", "t1", { role: "captain", name: "t1-mine", side: "t1-mine", agent: "claude", sessionId, cwd: "/w/alpha" });
+    again("mine"); expect(by()).toBe("session");
+    again("new"); expect(by()).toBe("daemon");
+  });
 
   it("a session that took a task and was restarted into its role is closed like any other after done (t70)", async () => {
     const a = await restartedInPlace();

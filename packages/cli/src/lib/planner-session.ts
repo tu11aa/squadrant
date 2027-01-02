@@ -17,6 +17,7 @@ import { cmuxLocal, createCmuxDriver, readModalOptions, resolveCaptainWorkspace,
 import { buildCrewSpawnInput, runCrewAnswer, runCrewClose, runCrewResume, runCrewSend, runCrewSpawn } from "../commands/crew.js";
 import { squadrantdCall } from "../commands/crew-control.js";
 import { sideDeps } from "../commands/side.js";
+import { captainRunsOn } from "./captain-model.js";
 import { plannerBoard, plannerBrief } from "./planner-client.js";
 import { withSessionDelivery } from "./session-delivery-factory.js";
 
@@ -37,18 +38,28 @@ export function sideRecordOf(t: PlannerTask): SideRecord {
   for (let n = 2; ; n++) {
     const known = readSideRecord(stateRoot(), t.project, name);
     if (!known) break;
-    if (known.sessionId === h.sessionId) return known;
+    if (known.sessionId === h.sessionId) {
+      // Before t73 a session could take a task as its crew.
+      if (known.role !== "captain") writeSideRecord(stateRoot(), { ...known, role: "captain" });
+      return { ...known, role: "captain" };
+    }
     name = `${base}-${n}`;
   }
   const now = new Date().toISOString();
   const rec: SideRecord = {
-    name, project: t.project, role: h.role === "captain" ? "captain" : "crew", topic: t.title, agent: h.agent,
+    name, project: t.project, role: "captain", topic: t.title, agent: h.agent,
     cwd: h.cwd ?? loadConfig().projects[t.project].path, ...(h.sessionId ? { sessionId: h.sessionId } : {}), plannerTask: t.id,
     state: "open", createdAt: now, lastActiveAt: now,
   };
   writeSideRecord(stateRoot(), rec);
   return rec;
 }
+
+/** How it is launched: a session that took its task itself goes on with its own model (t73), any other with the configured one. */
+const captainDeps = (t: PlannerTask, rec: SideRecord) =>
+  sideDeps(t.project, rec.agent, rec.role, rec.topic, rec.name, t.holder?.startedBy.role === "session" ? { runsOn: captainRunsOn(rec.sessionId, rec.cwd) } : {});
+const asCaptain = (rec: SideRecord, model: string | undefined): Partial<PlannerHolder> =>
+  ({ role: "captain", name: rec.name, side: rec.name, agent: rec.agent, sessionId: rec.sessionId, cwd: rec.cwd, ...(model ? { model } : {}) });
 
 /** Open the task's session: reopen the recorded conversation, else a new captain or crew with the brief. */
 export async function startTaskSession(project: string, id: string): Promise<void> {
@@ -66,11 +77,10 @@ export async function startTaskSession(project: string, id: string): Promise<voi
   // A first try that never got a conversation left its record behind (one that has a conversation is reopened above).
   const stale = readSideRecord(stateRoot(), project, name);
   if (stale?.state === "open") writeSideRecord(stateRoot(), { ...stale, state: "finished", finishedBy: "done" });
-  const { config, deps } = sideDeps(project, agent, "captain", brief, name);
+  const { config, deps, model } = sideDeps(project, agent, "captain", brief, name);
   const pane = await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id, ...(base ? { base } : {}) }, config, {
     ...deps,
     beforeLaunch: async (rec) => {
-      const model = config.defaults.roles?.captain?.model ?? config.defaults.models?.captain;
       await setHolder(t, { role: "captain", name, side: name, agent, sessionId: rec.sessionId, cwd: rec.cwd, ...(model ? { model } : {}) });
     },
   });
@@ -83,9 +93,9 @@ export async function resumeTaskSession(project: string, id: string, message?: s
   if (!h) throw new Error(`${id} has no session`);
   if (h.crewTaskId) { await runCrewResume(project, h.crewTaskId, message ? { message } : {}); return; }
   const rec = sideRecordOf(t);
-  const { config, deps } = sideDeps(project, rec.agent, rec.role, rec.topic, rec.name);
+  const { config, deps, model } = captainDeps(t, rec);
   // From here on it runs in a tab squadrant opened.
-  await setHolder(t, { role: h.role === "captain" ? "captain" : "crew", name: rec.name, side: rec.name, agent: rec.agent, sessionId: rec.sessionId, cwd: rec.cwd });
+  await setHolder(t, asCaptain(rec, model));
   await coreRunSideResume({ project, name: rec.name, ...(message ? { message } : {}) }, config, deps);
 }
 
@@ -166,13 +176,13 @@ export function folderNote(rec: Pick<SideRecord, "cwd" | "left">): string {
 export async function roleLaunchLine(project: string, id: string): Promise<string> {
   const { task: t, brief } = await plannerBrief(project, id);
   const rec = sideRecordOf(t);
-  const { config, deps } = sideDeps(project, rec.agent, rec.role, rec.topic, rec.name);
+  const { config, deps, model } = captainDeps(t, rec);
   const socket = pinSideSocket(rec);
   const { initPath } = writeSideInitPrompt({
     stateRoot: stateRoot(), project, name: rec.name,
-    text: frameMessage({ from: "daemon", project, kind: "task.role" }, `This session is now the ${rec.role} of its task; your role is in your system prompt. The conversation so far still counts. Go on with the task.${folderNote(rec)}\n\n${brief}`),
+    text: frameMessage({ from: "daemon", project, kind: "task.role" }, `This session is now the captain of its task; your role is in your system prompt. The conversation so far still counts. Go on with the task.${folderNote(rec)}\n\n${brief}`),
   });
-  await setHolder(t, { role: t.holder!.role, name: rec.name, side: rec.name, agent: rec.agent, sessionId: rec.sessionId, cwd: rec.cwd }, true);
+  await setHolder(t, asCaptain(rec, model), true);
   // A captain without a task (#1317) has one now: the task's record goes on with the conversation.
   if (rec.sessionId) leaveOpenCaptain(stateRoot(), project, rec.sessionId, "task");
   if (t.holder?.pane) {

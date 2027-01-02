@@ -147,6 +147,6 @@ describe("tools per role", () => {
     expect(text({ SQUADRANT_ROLE: "captain", SQUADRANT_COMMANDER: "1" })).toMatch(/task\.done[\s\S]*own words/);
     expect(text(captain)).toContain("task.done"); // for its own card, after the operator said so; the daemon checks
     expect(text(captain)).not.toContain("task.revise-plan");
-    expect(mcpRole({ SQUADRANT_PLANNER_TASK: "t1", SQUADRANT_PLANNER_ROLE: "crew" } as never)).toBe("task-crew");
+    expect(mcpRole({ SQUADRANT_PLANNER_TASK: "t1", SQUADRANT_PLANNER_ROLE: "crew" } as never)).toBe("task-captain");
   });
 });

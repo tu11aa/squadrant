@@ -32,7 +32,7 @@ beforeEach(() => {
 });
 const PANE = { workspaceId: "ws", surfaceId: "sf" };
 const wt = (name: string) => join(repo, ".worktrees", `shop-${name}`);
-const holds = (cwd: string, sessionId = "S") => { h.task = { id: "t1", project: "shop", title: "Price list", messages: [], holder: { role: "captain", name: "t1-price-list", agent: "claude", sessionId, cwd, pane: PANE } } as unknown as PlannerTask; };
+const holds = (cwd: string, sessionId = "S") => { h.task = { id: "t1", project: "shop", title: "Price list", messages: [], holder: { role: "captain", name: "t1-price-list", agent: "claude", sessionId, cwd, pane: PANE, startedBy: { role: "session", via: "cli" }, startedAt: 1 } } as unknown as PlannerTask; };
 const mine = () => listSideRecords(stateRoot(), "shop").find((r) => r.plannerTask === "t1" && r.sessionId === "S")!;
 const earlier = (over: Partial<SideRecord>) => writeSideRecord(stateRoot(), { name: "t1-old", project: "shop", role: "captain", topic: "", agent: "claude", cwd: "", sessionId: "OLD", plannerTask: "t1", state: "open", createdAt: "2026", lastActiveAt: "2026", ...over });
 
