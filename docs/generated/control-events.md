@@ -49,9 +49,9 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/events/to-control-event.ts:48
 - `task.progress`
   - packages/agents/src/headless-launcher.ts:58
-  - packages/agents/src/interactive/claude.ts:721
-  - packages/agents/src/interactive/claude.ts:754
-  - packages/agents/src/interactive/claude.ts:781
+  - packages/agents/src/interactive/claude.ts:739
+  - packages/agents/src/interactive/claude.ts:772
+  - packages/agents/src/interactive/claude.ts:799
   - packages/cli/src/commands/hooks.ts:60
   - packages/cli/src/commands/hooks.ts:62
   - packages/cli/src/squadrantd.ts:586
@@ -62,9 +62,9 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:225
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:260
 - `task.blocked`
-  - packages/agents/src/interactive/claude.ts:715
-  - packages/agents/src/interactive/claude.ts:743
-  - packages/agents/src/interactive/claude.ts:764
+  - packages/agents/src/interactive/claude.ts:733
+  - packages/agents/src/interactive/claude.ts:761
+  - packages/agents/src/interactive/claude.ts:782
   - packages/cli/src/squadrantd.ts:589
   - packages/cli/src/squadrantd.ts:620
   - packages/core/src/auto-gate.ts:100
@@ -75,10 +75,10 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.done`
   - packages/agents/src/headless-launcher.ts:94
   - packages/cli/src/commands/crew-control.ts:315
-  - packages/cli/src/commands/task.ts:96
+  - packages/cli/src/commands/task.ts:100
   - packages/core/src/crew-signal.ts:64
   - packages/core/src/planner/auto-run.ts:182
-  - packages/core/src/planner/engine.ts:1639
+  - packages/core/src/planner/engine.ts:1656
   - packages/core/src/planner/heal.ts:127
   - packages/core/src/telegram/bridge.test.ts:201
   - packages/shared/src/planner.ts:574
@@ -101,8 +101,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/codex/normalize.ts:34
 - `task.turn.completed`
   - packages/agents/src/codex/normalize.ts:42
-  - packages/agents/src/interactive/claude.ts:726
-  - packages/agents/src/interactive/claude.ts:748
+  - packages/agents/src/interactive/claude.ts:744
+  - packages/agents/src/interactive/claude.ts:766
   - packages/agents/src/opencode/sse-bridge.ts:246
   - packages/cli/src/squadrantd.ts:584
   - packages/cli/src/squadrantd.ts:615
@@ -111,14 +111,14 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`
-  - packages/agents/src/interactive/claude.ts:735
+  - packages/agents/src/interactive/claude.ts:753
 - `task.delta`
   - packages/agents/src/codex/normalize.ts:56
   - packages/agents/src/codex/normalize.ts:67
 - `task.input.requested`
   - packages/agents/src/codex/driver.ts:300
-  - packages/agents/src/interactive/claude.ts:707
-  - packages/agents/src/interactive/claude.ts:751
+  - packages/agents/src/interactive/claude.ts:725
+  - packages/agents/src/interactive/claude.ts:769
   - packages/core/src/events/to-control-event.ts:37
 - `task.approval.requested`
   - packages/agents/src/codex/driver.ts:292
@@ -142,14 +142,14 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/shutdown.ts:124
   - packages/core/src/crew-spawn.ts:1556
 - `task.first-turn.confirmed`
-  - packages/agents/src/interactive/claude.ts:786
+  - packages/agents/src/interactive/claude.ts:804
   - packages/cli/src/commands/hooks.ts:66
   - packages/core/src/crew-spawn.ts:905
   - packages/core/src/crew-spawn.ts:991
   - packages/core/src/daemon/reduce.ts:480
   - packages/core/src/events/to-control-event.ts:55
 - `task.session.ended`
-  - packages/agents/src/interactive/claude.ts:775
+  - packages/agents/src/interactive/claude.ts:793
   - packages/cli/src/squadrantd.ts:579
   - packages/cli/src/squadrantd.ts:610
   - packages/cli/src/squadrantd.ts:787
