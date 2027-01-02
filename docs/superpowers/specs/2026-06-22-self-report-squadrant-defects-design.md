@@ -35,7 +35,7 @@ That's the whole feature. Everything below is supporting rationale and the noise
 
 1. **Notice** an error/weird behavior that points at squadrant's own code/runtime.
 2. **Filter noise** (rubric below). Ambiguous → do nothing. Silence beats spam.
-3. **Search** `gh issue search --repo tu11aa/squadrant --state all "<signature>"`.
+3. **Search** `gh issue list --repo tu11aa/squadrant --state all --search "<signature>"`.
 4. **Already fixed?** If a closed issue says it's fixed in a release newer than the running version → *"this is fixed in vX.Y.Z, update with `npm i -g squadrant@latest`."* Don't file.
 5. **Open duplicate?** → don't file; optionally mention "+1, already tracked as #NNN."
 6. **New?** → offer the user a one-line y/n to file (semi-auto; the user prefers prompted-at-key-moments, not nagging). File on yes.

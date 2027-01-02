@@ -50,6 +50,17 @@ describe("Patrol's switch", () => {
     expect(setPatrol({ updates: true }, OP, d).message).toMatch(/updates itself/);
     expect([s.config.defaults.patrolUpdates, s.wentOn]).toEqual([undefined, 1]);
   });
+  it("auto fix goes off and on, and the limit of a day stays as it was", () => {
+    const { s, d } = setup();
+    setPatrol({ perDay: 3 }, OP, d);
+    expect(() => setPatrol({ autoFix: false }, { role: "captain", via: "mcp" }, d)).toThrow(/operator/);
+    expect(() => setPatrol({ autoFix: "off" as never }, OP, d)).toThrow(/true or false/);
+    expect(setPatrol({ autoFix: false }, OP, d).message).toMatch(/No new healer.*at work finish/);
+    expect(s.config.defaults).toMatchObject({ patrolAutoFix: "off", patrolHealsPerDay: 3 });
+    setPatrol({ autoFix: true }, OP, d);
+    expect(s.config.defaults.patrolAutoFix).toBeUndefined();
+    expect(s.config.defaults.patrolHealsPerDay).toBe(3);
+  });
   it("changes the minutes under the same rule, in their range", () => {
     const { s, d } = setup();
     expect(() => setPatrol({ every: 45 }, { role: "session", via: "cli" }, d)).toThrow(/operator/);

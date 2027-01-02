@@ -36,14 +36,18 @@ export const patrolCommand = new Command("patrol").description("Patrol: every fa
 patrolCommand.command("on").description("Switch Patrol on (operator)").option(...JSON_OPT).action((o: Opts) => act({ type: "on" }, o));
 patrolCommand.command("off").description("Switch Patrol off (operator)").option("--yes", "also when a project on Automatic goes to Manual for it").option(...JSON_OPT)
   .action((o: Opts) => act({ type: "off", ...(o.yes ? { confirm: true } : {}) }, o));
-patrolCommand.command("set <what> <value>").description("Change a limit (operator): every <minutes> between two looks for hanging work, healers <n> at work at once, per-day <n> healers started a day, updates on|off: a develop build installs the newest develop by itself").option(...JSON_OPT)
+patrolCommand.command("set <what> <value>").description("Change a limit (operator): every <minutes> between two looks for hanging work, healers <n> at work at once, per-day <n> healers started a day, auto-fix on|off: may new healers start, updates on|off: a develop build installs the newest develop by itself").option(...JSON_OPT)
   .action((what: string, value: string, o: Opts) => {
     if (what === "updates") {
       if (value !== "on" && value !== "off") throw new Error("updates is on or off");
       return act({ type: "set", updates: value === "on" }, o);
     }
+    if (what === "auto-fix") {
+      if (value !== "on" && value !== "off") throw new Error("auto-fix is on or off");
+      return act({ type: "set", autoFix: value === "on" }, o);
+    }
     const name = ({ every: "every", healers: "healers", "per-day": "perDay" } as Record<string, PatrolSetting>)[what];
-    if (!name) throw new Error("the settings are 'every <minutes>', 'healers <n>', 'per-day <n>' and 'updates on|off'");
+    if (!name) throw new Error("the settings are 'every <minutes>', 'healers <n>', 'per-day <n>', 'auto-fix on|off' and 'updates on|off'");
     return act({ type: "set", [name]: Number(value) }, o);
   });
 patrolCommand.command("back").description("Put the build back that ran before the last update of a develop build, and stop updating (operator)").option("--yes", "also when the restart of the daemon interrupts something").option(...JSON_OPT)

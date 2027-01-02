@@ -325,11 +325,15 @@ describe("starting a card whose session was closed (#1325)", () => {
   });
 
   it("a dropped card is not reopened any more", async () => {
-    const a = await closedInBacklog(200); // time to drop it before the next try, also on a busy machine
+    const a = await closedInBacklog();
     a.s.fail.start = "claude did not come up";
-    await a.act({ type: "task.move", id: "t1", to: "planning" });
-    await a.act({ type: "task.drop", id: "t1" });
-    await new Promise((r) => { setTimeout(r, 300); });
+    vi.useFakeTimers({ toFake: ["setTimeout"] }); // the next try waits until the card is dropped, however busy the machine is
+    try {
+      await a.act({ type: "task.move", id: "t1", to: "planning" });
+      await a.act({ type: "task.drop", id: "t1" });
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+    } finally { vi.useRealTimers(); }
     expect(a.s.calls.filter((c) => c.startsWith("start"))).toHaveLength(1);
   });
 });

@@ -33,7 +33,7 @@ export interface HealerDeps {
   log(line: string): void;
   on(): boolean;
   /** Healers at work at once, and started on one day. */
-  limits(): { healers: number; perDay: number };
+  limits(): { healers: number; perDay: number; autoFix?: boolean };
   /** The project squadrant itself is developed in, with the commander on; without one nothing is healed. */
   project(): string | undefined;
   view(t: PlannerTask): TaskView;
@@ -284,8 +284,8 @@ export function createHealer(deps: HealerDeps) {
   function startNext(project: string, now: number): void {
     const all = faults.all();
     const atWork = atWorkIn(project);
-    const { healers, perDay } = deps.limits();
-    const q = nextHeal({ faults: all, heals: [...known.values()], now, atWork, healers, perDay, ...(deps.held(project) ? { held: deps.held(project)! } : {}) });
+    const limits = deps.limits();
+    const q = nextHeal({ faults: all, heals: [...known.values()], now, atWork, ...limits, ...(deps.held(project) ? { held: deps.held(project)! } : {}) });
     if (q.next) start(project, q.next, now);
     writeState({ project, atWork: atWork + (q.next ? 1 : 0), today: startedOn([...known.values()], now), ...(q.waiting.length && !q.next ? { next: q.waiting[0].id } : q.waiting.length > 1 ? { next: q.waiting[1].id, why: "another healer is at work" } : {}), ...(q.why ? { why: q.why } : {}) });
   }

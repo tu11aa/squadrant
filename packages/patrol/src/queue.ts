@@ -31,9 +31,13 @@ export interface QueueFacts {
   atWork: number;
   healers: number;
   perDay: number;
+  /** False: the operator switched it off. */
+  autoFix?: boolean;
   /** Why this machine starts nothing now. */
   held?: string;
 }
+
+export const AUTO_FIX_OFF = "auto fix is off";
 
 /** `why`: set when something waits and none starts. */
 export function nextHeal(q: QueueFacts): { next?: Fault; waiting: Fault[]; why?: string } {
@@ -45,7 +49,8 @@ export function nextHeal(q: QueueFacts): { next?: Fault; waiting: Fault[]; why?:
     (asked(a) ?? Infinity) - (asked(b) ?? Infinity) || rank(a) - rank(b) || a.firstAt - b.firstAt);
   if (!waiting.length) return { waiting };
   const today = startedOn(q.heals, q.now);
-  const why = q.perDay === 0 ? "healing is off (0 a day)"
+  const why = q.autoFix === false ? AUTO_FIX_OFF
+    : q.perDay === 0 ? "healing is off (0 a day)"
     : today >= q.perDay ? `${today} healer${today === 1 ? " was" : "s were"} started today, the rest wait until tomorrow`
     : q.atWork >= q.healers ? (q.atWork === 1 ? "another healer is at work" : `${q.atWork} healers are at work`)
     : q.held;

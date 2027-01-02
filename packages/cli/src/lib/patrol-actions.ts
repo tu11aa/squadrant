@@ -1,7 +1,7 @@
 // What the CLI, the MCP tools and the tab read and do, under one set of rights.
 import { createFaults, createHeals, evidenceFor, faultFor, listRange, patrolStatus, readHealState, withHeal, type HealedFault, type ListQuery, type Stand, type PatrolStatus, type Reader, type RunResult, type SeenFault, updateSays, type UpdateView } from "@squadrant/patrol";
 import { squadrantdCall } from "../commands/crew-control.js";
-import { FAULT_AREAS, isFaultArea, loadConfig, patrolEveryMinutes, patrolHealers, patrolHealsPerDay, patrolOn, patrolUpdates, reportFault, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
+import { FAULT_AREAS, isFaultArea, loadConfig, patrolAutoFix, patrolEveryMinutes, patrolHealers, patrolHealsPerDay, patrolOn, patrolUpdates, reportFault, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
 import { goBack, updateOf } from "./daemon-job.js";
 import { operators, realSwitch, setPatrol, switchPatrol, type PatrolSet, type SwitchDeps } from "./patrol-switch.js";
 
@@ -49,7 +49,7 @@ export function patrolState(d: PatrolDeps, w: Who): PatrolStatus {
   const updates = patrolUpdates(config), seen = d.update(updates);
   // Captains and crews are of any project: an agent reads only which build runs, and how it stands.
   const update = seen && reader(w).agent ? { ...seen, captains: [], ...(seen.waits ? { waits: { ...seen.waits, why: "the daemon cannot be restarted now" } } : {}) } : seen;
-  const s = patrolStatus({ stateRoot: d.stateRoot, on: patrolOn(config), everyMinutes: patrolEveryMinutes(config), faults: all(d), limits: { healers: patrolHealers(config), perDay: patrolHealsPerDay(config) }, ...(healing ? { healing } : {}), ...(update ? { update, updates } : {}) });
+  const s = patrolStatus({ stateRoot: d.stateRoot, on: patrolOn(config), everyMinutes: patrolEveryMinutes(config), faults: all(d), limits: { healers: patrolHealers(config), perDay: patrolHealsPerDay(config), autoFix: patrolAutoFix(config) }, ...(healing ? { healing } : {}), ...(update ? { update, updates } : {}) });
   return s.lastRun ? { ...s, lastRun: { ...s.lastRun, did: didFor(s.lastRun.did, w) } } : s;
 }
 
@@ -141,7 +141,7 @@ export function statusLines(s: PatrolStatus, now = Date.now()): string {
     `Patrol is ${s.on ? "on" : "off"}. ${s.offline ? "No network: hanging work is looked for when it is back." : `Hanging work is looked for every ${s.everyMinutes} min.`}`,
     s.lastRun ? `Last run ${when(s.lastRun.at)}, ${s.lastRun.ms} ms${s.lastRun.did.length ? `: ${s.lastRun.did.join(", ")}` : ""}.` : "No run yet.",
     `${s.open} open fault${s.open === 1 ? "" : "s"}, ${s.seen} seen${s.look ? `, ${s.look} worth a look` : ""}.${broken.length ? ` By module: ${broken.join(", ")}.` : ""}`,
-    ...(s.waits || s.fixing || s.healing ? [`${s.fixing} being fixed, ${s.waits} waiting for the operator. ${s.healing?.today ?? 0} of ${s.limits.perDay} healers started today, at most ${s.limits.healers} at work.${s.healing?.why ? ` No new one now: ${s.healing.why}.` : ""}`] : []),
+    ...(s.waits || s.fixing || s.healing || s.limits.autoFix === false ? [`${s.fixing} being fixed, ${s.waits} waiting for the operator. ${s.healing?.today ?? 0} of ${s.limits.perDay} healers started today, at most ${s.limits.healers} at work.${s.limits.autoFix === false ? " Auto fix is off." : ""}${s.healing?.why && s.limits.autoFix !== false ? ` No new one now: ${s.healing.why}.` : ""}`] : []),
     ...(mac ? [`${mac.runs} ${mac.more}${s.update!.before ? ` Back to ${mac.back}: squadrant patrol back.` : ""}${s.update!.is === "stopped" && s.update!.version.includes("-dev.g") ? " To go on: squadrant patrol set updates on." : ""}`] : []),
   ].join("\n");
 }
