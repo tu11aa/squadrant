@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -16,6 +16,8 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     root, now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
     gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "end", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
+    /** Which session each pane follows ("x" when a test does not care), and the conversations that run. */
+    follows: {} as Record<string, string>, runs: [] as string[],
   };
   const step = async (what: "start" | "deliver" | "resume" | "close" | "pick" | "end", line: string) => {
     s.calls.push(line);
@@ -33,7 +35,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     pick: (p, t, o) => step("pick", `pick ${t} ${o}`),
     prState: async () => s.pr,
     prOf: async (cwd) => (s.branchPr && cwd === "/w/alpha/.worktrees/t1" ? { url: "https://github.com/x/y/pull/9", state: s.branchPr } : undefined),
-    sessions: () => s.sessions,
+    sessions: () => s.sessions, runs: (id) => s.runs.includes(id),
     notice: async () => {},
     options: async (_p, t) => { s.calls.push(`options ${t}`); return ["Yes", "No"]; },
     showTab: async (_p, t) => { s.calls.push(`show ${t}`); },
@@ -42,8 +44,8 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const planner = createPlanner({
     stateRoot: join(root, "state"), docsRoot: join(root, "docs"), config: () => config, now: () => s.now, log: () => {},
     crew: (_p, id) => s.crews[id],
-    activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
-    bind: (k) => { s.activity[k] = "idle"; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
+    activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: s.follows[k] ?? "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
+    bind: (k, _p, h) => { s.activity[k] = "idle"; s.activityAt[k] = s.now; s.follows[k] = h.sessionId!; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
     toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _id, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); },
     crewTier: () => "alert_only",
   });
@@ -643,6 +645,49 @@ describe("a session whose start the daemon never heard", () => {
     await x.tick();
     expect(x.s.calls).toContain(`bind ${taskPaneKey("alpha", "t1")}`);
     expect(x.task("t1").light).toBe("idle");
+  });
+});
+
+describe("a card that follows another session than its own (#1460)", () => {
+  const ended = (x: Setup) => x.planner.events("alpha").filter((e) => e.kind === "session.ended");
+  const faults = (x: Setup) => { try { return readdirSync(join(x.s.root, "state", "patrol", "inbox")).map((f) => JSON.parse(readFileSync(join(x.s.root, "state", "patrol", "inbox", f), "utf-8")) as { area: string; task?: string; what: string }); } catch { return []; } };
+  const up = async (role: "captain" | "crew") => {
+    const x = setup();
+    if (role === "captain") await hard(x);
+    else { await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" }); x.crewUp("t1"); x.s.crews["crew-t1"].sessionId = "s-t1"; }
+    const key = role === "captain" ? taskPaneKey("alpha", "t1") : "crew:crew-t1";
+    x.s.runs.push("s-t1"); x.s.follows[key] = "s-t1";
+    await x.tick();
+    return { x, key };
+  };
+  const taken = (x: Setup, key: string, activity: "busy" | "ended" = "ended") => { x.s.follows[key] = "child"; x.s.activity[key] = activity; x.s.activityAt[key] = x.s.now; };
+
+  it.each(["captain", "crew"] as const)("goes back to its own while that runs, without an end in the history, and Patrol hears of it once (%s)", async (role) => {
+    const { x, key } = await up(role);
+    taken(x, key);
+    await wait(x, 3);
+    expect(x.s.follows[key]).toBe("s-t1");
+    expect(x.task("t1").light).not.toBe("closed");
+    expect(ended(x)).toEqual([]);
+    expect(faults(x)).toMatchObject([{ area: "planner", task: "t1", what: "a card followed another session than its own" }]);
+  });
+
+  it("also while the other one still works, and with a plan that waits for the operator", async () => {
+    const { x, key } = await up("captain");
+    await x.act({ type: "report.plan-ready", id: "t1", note: "the plan" }, CAPTAIN);
+    taken(x, key, "busy");
+    await wait(x, 3);
+    expect(x.s.follows[key]).toBe("s-t1");
+  });
+
+  it("leaves a card alone whose own session is over, and one that /clear just gave a new session", async () => {
+    const { x, key } = await up("captain");
+    x.s.follows[key] = "cleared"; x.s.activity[key] = "busy";
+    await x.tick(3000); // the list of running sessions is a few seconds old
+    x.s.runs = ["cleared"];
+    await wait(x, 3);
+    expect(x.s.follows[key]).toBe("cleared");
+    expect(faults(x)).toEqual([]);
   });
 });
 

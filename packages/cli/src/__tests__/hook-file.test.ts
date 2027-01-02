@@ -115,6 +115,36 @@ describe("dist/hook.js answers like the CLI", () => {
   });
 });
 
+// A `claude -p` that a captain or crew runs in its own Bash has all of its environment (#1460, #1145).
+describe("the hooks of a child claude", () => {
+  const TASK = { SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "shop", SQUADRANT_SIDE_NAME: "t1-x", SQUADRANT_PLANNER_TASK: "t1", SQUADRANT_PLANNER_ROLE: "captain", SQUADRANT_PANE_KEY: "task:shop/t1" };
+  const OPEN = { SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "shop", SQUADRANT_SIDE_NAME: "ideas", SQUADRANT_SIDE_ROLE: "captain", SQUADRANT_PANE_KEY: "side:shop/ideas" };
+  const SLOT = { SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:shop" };
+  const CHILD = { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" };
+  // What speaks for a session; the rules hooks may still ask the daemon for things.
+  const SPEAKS = new Set(["event", "session-activity", "planner-inbox", "planner-remind", "crew-compact-begin", "crew-compact-done", "captain-compact-done"]);
+  const spoken = (r: Run) => r.sent.map((m) => (m as { kind: string }).kind).filter((k) => SPEAKS.has(k));
+  const words = WORDS.filter((w) => w[1] !== "codex" && w[1] !== "gemini" && w[1] !== "opencode");
+
+  it.each([["a crew", CREW], ["a task's captain", TASK], ["a captain without a task", OPEN], ["the project's captain", SLOT]])("say nothing in the name of %s", async (_who, env) => {
+    await inBatches(words, async (w) => {
+      for (const input of [payload, payload.replace('"startup"', '"compact"')]) expect({ w, spoken: spoken(await run(viaHook, w, input, { ...env, ...CHILD })) }).toEqual({ w, spoken: [] });
+    });
+  }, 120_000);
+
+  it("while the session's own hooks do", async () => {
+    const own = { CLAUDE_CODE_ENTRYPOINT: "cli" };
+    for (const [env, w] of [[CREW, ["hooks", "claude", "session-end"]], [TASK, ["hooks", "claude", "session-start"]], [OPEN, ["hooks", "claude", "prompt-submit"]], [CREW, ["crew", "_hook", "PostToolUse"]]] as const) {
+      expect(spoken(await run(viaHook, [...w], payload, { ...env, ...own })), w.join(" ")).not.toEqual([]);
+    }
+  });
+
+  it("still refuse what a crew may not do", async () => {
+    const r = await run(viaHook, ["hooks", "claude", "pre-tool-use"], JSON.stringify({ tool_name: "Write", tool_input: { file_path: "__HOME__/.claude/projects/-x/memory/MEMORY.md", content: "x" } }), { ...CREW, ...CHILD });
+    expect(JSON.parse(r.out).hookSpecificOutput.permissionDecision).toBe("deny");
+  });
+});
+
 describe("dist/hook.js alone in a folder", () => {
   const memory = "__HOME__/.claude/projects/-x/memory/MEMORY.md";
   const noAttribution = { attribution: { commit: "", pr: "" } };

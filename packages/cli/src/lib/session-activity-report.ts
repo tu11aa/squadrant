@@ -87,7 +87,8 @@ export async function reportSessionActivity(sub: string, payload: unknown): Prom
       captainProject = captainProjectForHook(process.env, process.cwd(), loadConfig().projects, thisHookIsChildClaude());
     }
     const signal = buildActivityHookSignal(sub, payload, process.env, captainProject, Date.now());
-    if (!signal) return;
+    // #1460: the SessionStart of a child would take the pane from its parent, and its end would close the card.
+    if (!signal || thisHookIsChildClaude()) return;
     await withBudget(() => sendRequest(DAEMON_SOCK_PATH, { kind: "session-activity", signal }), ACTIVITY_REPORT_BUDGET_MS, untold);
   } catch (error) { untold(error); /* never block the session */ }
 }

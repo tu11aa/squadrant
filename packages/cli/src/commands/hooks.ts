@@ -25,6 +25,7 @@ import { gatherLiveCrews, defaultCommandRunner } from "../lib/handoff-live-repo.
 import { reportSessionActivity } from "../lib/session-activity-report.js";
 import { recordWrittenFile, sessionStartText, TURN_END_HOOK_SUB, turnEndReason, WORKSPACE_HOOK_SUB, WORKSPACE_START_HOOK_SUB } from "../lib/workspace-hook.js";
 import { plannerHook } from "../lib/planner-hook.js";
+import { speaksForParent } from "../lib/captain-own-session.js";
 import { putShimsOnPath } from "../lib/shims-on-path.js";
 import { CAPTAIN_RECEIPT_SUBS, recordCaptainReceipts, reportPermissionWaiting } from "../lib/captain-receipts.js";
 
@@ -309,6 +310,9 @@ export function noteSideSessionPrompt(sub: string, payload: unknown, env: NodeJS
 /** The event an answer of the planner hook belongs to; every other one of its texts comes at a session start. */
 const PLANNER_HOOK_EVENT: Record<string, string | undefined> = { "prompt-submit": "UserPromptSubmit", "dialog-answered": "PostToolUse" };
 
+/** They run on every tool call. */
+const TOOL_SUBS = new Set(["pre-tool-use", "post-tool-use", "post-tool-failure"]);
+
 /** Settings entries of their own, for the tools whose signals squadrant's module gives when it is there; the work is the same (t104). */
 const SAME_AS: Record<string, string | undefined> = { "tool-start": "pre-tool-use", "tool-failed": "post-tool-failure" };
 
@@ -364,7 +368,10 @@ export async function runClaudeHook(name: string, opts: { project?: string } = {
   // is reported by the gate, which knows whether the dialog actually stays up.
   if (sub !== "permission-request") await reportSessionActivity(sub, payload);
 
-  noteSideSessionPrompt(sub, payload, process.env);
+  // #1460, #1145: a `claude` that the session started itself has its environment. It says nothing in its name; what may
+  // refuse a tool call, and the rules, stay.
+  const child = speaksForParent(TOOL_SUBS.has(sub));
+  if (!child) noteSideSessionPrompt(sub, payload, process.env);
 
   if (sub === "session-start") {
     try { putShimsOnPath(process.env); } catch (error) { reportPart("hooks", "a session started without the test slots", error); }
@@ -375,7 +382,7 @@ export async function runClaudeHook(name: string, opts: { project?: string } = {
   let rulesOut = await rulesHookOutput(sub, payload, { env: process.env, cwd: process.cwd(), project: opts.project });
   // #1010: a captain whose context was just compacted gets its handoff back, folded into the
   // same JSON document (stdout must stay one object). Fail-open: any error injects nothing.
-  if (sub === "session-start") {
+  if (sub === "session-start" && !child) {
     try {
       const project = opts.project ?? resolveCurrentProject(loadConfig());
       rulesOut = appendAdditionalContext(rulesOut, compactHandoffContext(payload, process.env, project));
@@ -393,13 +400,13 @@ export async function runClaudeHook(name: string, opts: { project?: string } = {
     } catch (error) { reportPart("captains", "a captain did not get its handoff back after a compact", error); }
   }
   // #1298: a session that holds a task: its prompts reach the record, its reminder comes back.
-  rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon), PLANNER_HOOK_EVENT[sub]);
+  if (!child) rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon), PLANNER_HOOK_EVENT[sub]);
   if (rulesOut) await new Promise<void>((resolve) => process.stdout.write(rulesOut, () => resolve()));
 
   // #651: captain sessions have SQUADRANT_ROLE=captain but no crew env
   // vars, so they'd otherwise no-op below without this. Best-effort,
   // side-effect-only — falls through to the same exit-0 hook contract.
-  if (sub === "session-start" && process.env.SQUADRANT_ROLE === "captain") {
+  if (sub === "session-start" && !child && process.env.SQUADRANT_ROLE === "captain") {
     recordCaptainSessionStart(payload);
   }
 
@@ -407,7 +414,7 @@ export async function runClaudeHook(name: string, opts: { project?: string } = {
     await recordCaptainReceipts(sub as CaptainHook, payload);
   }
 
-  if (sub === "session-end" && process.env.SQUADRANT_ROLE === "captain") {
+  if (sub === "session-end" && !child && process.env.SQUADRANT_ROLE === "captain") {
     recordCaptainSessionEnd(payload);
   }
 
@@ -426,7 +433,7 @@ export async function runClaudeHook(name: string, opts: { project?: string } = {
       env: process.env,
       stdout: (s) => process.stdout.write(s),
       sendEvent: async (project, ev) => {
-        await sendToSock({ kind: "event", project, event: ev });
+        if (!child) await sendToSock({ kind: "event", project, event: ev });
       },
       reportWaiting: () => reportPermissionWaiting(payload),
     });
@@ -477,6 +484,8 @@ export async function runClaudeHook(name: string, opts: { project?: string } = {
       process.exit(0);
     }
   }
+
+  if (child) process.exit(0);
 
   // #1089: a manual /compact fires no UserPromptSubmit and no Stop; PreCompact marks it for the
   // daemon so the SessionStart(compact) that follows can close the turn. Auto-compacts are skipped.

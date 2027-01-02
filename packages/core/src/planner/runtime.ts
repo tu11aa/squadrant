@@ -188,6 +188,8 @@ const TRIM_AGAIN_TOKENS = 100_000;
 const TALKING_MS = 10 * 60_000;
 /** A session that got a message and is still idle after this long has nothing more to say. */
 const SETTLED_MS = 10_000;
+/** A pane that follows another session for this long does not just have a /clear behind it: what runs is known every 2 s. */
+const ASTRAY_MS = 5000;
 /** How long after a captain's turn end it is asked for a missing report: the operator may be about to type. */
 const SILENT_AFTER_MS = 60_000;
 /** How close to an end of a session squadrant's own closing of it explains that end. */
@@ -813,6 +815,25 @@ export function createPlanner(deps: PlannerDeps) {
     if (!h?.sessionId || h.crewTaskId || hasEnded(t)) return;
     const pane = taskPaneKey(t.project, t.id);
     if (!deps.activity(pane) && deps.host()?.sessions().some((s) => s.sessionId === h.sessionId)) deps.bind(pane, t.project, h);
+  }
+
+  /** Panes that follow another session than the card's own: which one, and since when. */
+  const astray = new Map<string, { sessionId: string; since: number }>();
+  /**
+   * #1460: the card's own session runs, and its pane follows another one: a `claude` it started itself spoke in its
+   * name. Unheard it would read as closed once that one ends. Back to its own, whatever the card waits for; Patrol hears of it.
+   */
+  function watchAstray(t: PlannerTask, now: number): void {
+    const k = key(t.project, t.id), { crew, activity } = factsOf(t);
+    const own = crew?.sessionId ?? t.holder?.sessionId;
+    if (!own || !activity?.sessionId || activity.sessionId === own || hasEnded(t) || !deps.host()?.runs?.(own)) { astray.delete(k); return; }
+    const seen = astray.get(k);
+    if (seen?.sessionId !== activity.sessionId) { astray.set(k, { sessionId: activity.sessionId, since: now }); return; }
+    if (now - seen.since < ASTRAY_MS) return;
+    astray.delete(k);
+    deps.log(`planner: ${k} followed session ${activity.sessionId.slice(0, 8)}; its own, ${own.slice(0, 8)}, runs and is followed again`);
+    reportFault({ area: "planner", what: "a card followed another session than its own", project: t.project, task: t.id, first: true }, { stateRoot: deps.stateRoot });
+    deps.bind(activity.paneKey, t.project, { ...t.holder!, sessionId: own });
   }
 
   /**
@@ -1507,7 +1528,7 @@ export function createPlanner(deps: PlannerDeps) {
     drain();
     guide();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchCompactFailed(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); watchSize(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchAstray(t, now); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchCompactFailed(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); watchSize(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
     // Before the notices: what they decide is not asked of the operator. A healer takes a free place before a goal's card.
     healer.tick();
