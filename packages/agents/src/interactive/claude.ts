@@ -778,6 +778,10 @@ export function mapClaudeHookToEvent(
     case "PostToolUseFailure": // #1157: a failed tool call closes the tool window like a successful one
       // Liveness hooks: PostToolUse fires after every tool call mid-turn. SubagentStop can also follow the
       // turn's Stop, so the reducer does not let it resume an awaiting-input crew (t114).
+      // #1286: the end of an AskUserQuestion call is the answer to its prompt (QUESTION_ANSWERED_NOTE in core).
+      if (event === "PostToolUse" && (payload as any)?.tool_name === "AskUserQuestion") {
+        return { type: "task.progress", id: taskId, note: "question-answered" };
+      }
       return { type: "task.progress", id: taskId, note: event.toLowerCase() };
     case "UserPromptSubmit":
       // #470: fires before Claude processes each prompt, including the first.
