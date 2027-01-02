@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { PLANNER_MOVES, type PlannerActor, type PlannerColumn } from "@squadrant/shared";
 import { parseAction, parseActor } from "../action.js";
+import { taskBrief } from "../brief.js";
+import { taskText } from "../status-text.js";
 import { captain, CMD, crewRecord, OP, REVIEWED, world } from "./helpers.js";
 
 const kinds = (x: ReturnType<typeof world>, task: string) => x.store.events("alpha", { task }).map((e) => e.kind);
@@ -598,6 +600,8 @@ describe("own sessions", () => {
       expect(x.get("t1")).toMatchObject({ stage: "progress", plan: { note: "", skipped: "one label changes", acceptedAt: expect.any(Number) } });
       expect(x.store.events("alpha").at(-1)).toMatchObject({ kind: "plan.skipped", text: "Builds without a plan: one label changes" });
       expect(x.card("t1").waiting).toBeUndefined();
+      expect(taskText(x.card("t1"), x.board(), [])).toContain("Plan: builds without one: one label changes");
+      expect(taskBrief(x.get("t1"))).toContain("You build it without a plan, as you reported: one label changes");
       // It turned out bigger: a plan as always.
       x.act({ type: "report.plan-ready", id: "t1", note: "three steps" }, captain("t1"));
       expect(x.card("t1")).toMatchObject({ stage: "planning", waiting: { kind: "plan" } });
