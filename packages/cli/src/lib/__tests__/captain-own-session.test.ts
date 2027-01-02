@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isChildClaudeHook, isClaudeCommand, type ProcInfo } from "../captain-own-session.js";
+import { isChildClaudeHook, isClaudeCommand, isHeadlessClaude, type ProcInfo } from "../captain-own-session.js";
 
 const reader = (chain: ProcInfo[]) => (pid: number) => chain.find((p) => p.pid === pid);
 const NOPE = () => undefined;
@@ -45,5 +45,14 @@ describe("isChildClaudeHook (#1199)", () => {
   });
   it("a ppid loop terminates", () => {
     expect(isChildClaudeHook(10, () => ({ pid: 10, ppid: 10, command: "sh" }), 8)).toBe(false);
+  });
+});
+
+describe("isHeadlessClaude (#1460)", () => {
+  it("knows `claude -p`, also one whose parent is gone, and never an interactive session", () => {
+    expect(isHeadlessClaude({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli" })).toBe(true);
+    expect(isHeadlessClaude({ CLAUDE_CODE_ENTRYPOINT: "sdk-ts" })).toBe(true);
+    expect(isHeadlessClaude({ CLAUDE_CODE_ENTRYPOINT: "cli" })).toBe(false);
+    expect(isHeadlessClaude({})).toBe(false);
   });
 });

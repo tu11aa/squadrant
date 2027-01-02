@@ -85,11 +85,12 @@ export function createPatrol(deps: PatrolDeps) {
     const still = findings(deps.board([project]), mine, deps.now());
     const found = reported.filter((r) => still.some((s) => s.task === r.task && s.cause === r.cause));
     const park = (id: string, why = NOT_THERE) => { try { deps.park(project, id, why); } catch (e) { deps.log(`planner: ${project}/${id} was not parked: ${(e as Error).message}`); } };
-    const parks = modeOf(project) === "automatic";
+    /** Only a card that automatic mode decides for: the others are the operator's (t150). */
+    const parks = (id: string) => modeOf(project) === "automatic" && still.some((s) => s.task === id && s.run);
 
     const unseen = new Set(taken ? [] : sent!.cards.map((c) => c.task));
     if (sent?.seq !== undefined) patched(project, { sent: { cards: sent.cards } });
-    if (parks) for (const id of unseen) if (still.some((s) => s.task === id)) park(id);
+    for (const id of unseen) if (parks(id)) park(id);
 
     let repaired = 0;
     const done: PatrolDone[] = [];
@@ -105,13 +106,13 @@ export function createPatrol(deps: PatrolDeps) {
       // A healer that no script can bring back must not hold the place of the next one: it waits for the operator, on Manual too.
       if (store.get(project, f.task)?.fault) { park(f.task, `its healer hangs: ${f.says}`); done.push({ project, task: f.task, cause: f.cause, says: f.says, repaired: false }); continue; }
       done.push({ project, task: f.task, cause: f.cause, says: f.says, repaired: false });
-      if (!before?.told && !(parks && unseen.has(f.task))) send.push({ f, tries: before?.n ?? 0 });
+      if (!before?.told && !(parks(f.task) && unseen.has(f.task))) send.push({ f, tries: before?.n ?? 0 });
       // It looked, and the card still hangs: left like this it would hold its goal, and every goal behind it, for good.
-      else if (parks && before?.told && !unseen.has(f.task) && deps.now() - before.told >= LOOKED_MS) park(f.task, `it still hangs after the commander looked: ${f.says}`);
+      else if (parks(f.task) && before?.told && !unseen.has(f.task) && deps.now() - before.told >= LOOKED_MS) park(f.task, `it still hangs after the commander looked: ${f.says}`);
     }
 
     if (send.length) {
-      if (!deps.commanderUp(project)) { if (parks) for (const { f } of send) park(f.task); }
+      if (!deps.commanderUp(project)) { for (const { f } of send) if (parks(f.task)) park(f.task); }
       else if (!waking.has(project)) void tell(project, send);
     }
     patched(project, { at: deps.now(), last: { found: found.length, repaired, left } });

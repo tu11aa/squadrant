@@ -194,9 +194,15 @@ describe("what is not a finding", () => {
     expect(causes([card()], "manual")).toEqual(["t1 no-report"]);
   });
 
-  it("in Automatic, a card whose goal is not in the run; children of one that is are looked at", () => {
+  it("nothing is left out in Automatic: a card outside the run is looked at as on Manual, and is not marked as the run's (t150)", () => {
     const goal = { id: "g1", scope: "project:alpha", text: "g", horizon: "week", deadline: "2026-12-31", state: "open", createdAt: 0, carried: 0, history: [] as [], allDone: false, linked: 1, done: 0, daysLeft: 4, leftOver: false, run: { at: 1, place: 1, goAt: 2, by: { role: "operator", via: "cli" } } } as unknown as PlannerGoalView;
-    expect(causes([card()], "automatic")).toEqual([]);
+    const seen = (c: PlannerCard) => findings(board([c], "automatic", { goals: [goal] }), { cards: {} }, NOW).map((f) => [f.cause, f.run]);
+    expect(seen(card())).toEqual([["no-report", undefined]]);
+    expect(seen(card({ goalId: "g2", light: "closed" }))).toEqual([["session-gone", undefined]]);
+    expect(seen(card({ goalId: "g1" }))).toEqual([["no-report", true]]);
+    // What a person did by hand there stays: they decide about it.
+    expect(seen(captain({ began: ago(20) }))).toEqual([]);
+    expect(seen(card({ light: "closed", closedAt: ago(30), end: { at: ago(30) } }))).toEqual([]);
     expect(causes([card({ goalId: "g1" })], "automatic", { cards: {} }, { goals: [goal] })).toEqual(["t1 no-report"]);
     expect(causes([captain({ goalId: "g1" }), card({ id: "t2", parent: "t1", goalId: "g1" })], "automatic", { cards: {} }, { goals: [goal] })).toEqual(["t1 no-report", "t2 no-report"]);
   });

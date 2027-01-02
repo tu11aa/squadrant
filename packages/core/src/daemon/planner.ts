@@ -68,7 +68,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     activity: (key) => ctx.activity.get(key),
     // The session's own status file does the rest once the pane is bound to its id.
     bind: (paneKey, project, h) => {
-      if (h.sessionId) ctx.activity.applyHook({ kind: "hook", at: Date.now(), paneKey, agent: h.agent, project, role: "task", event: "SessionStart", source: "resume", sessionId: h.sessionId });
+      if (h.sessionId) ctx.activity.applyHook({ kind: "hook", at: Date.now(), paneKey, agent: h.agent, project, role: paneKey.startsWith("crew:") ? "crew" : "task", event: "SessionStart", source: "resume", sessionId: h.sessionId });
     },
     host: () => ctx.plannerHost,
     plugin: () => ctx.plugin,

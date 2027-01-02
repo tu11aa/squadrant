@@ -22,6 +22,8 @@ export interface Finding {
   /** What was seen, in words. */
   says: string;
   since: number;
+  /** Automatic mode decides for this card: it may be parked when nothing brings it back. */
+  run?: true;
 }
 
 /** What the board does not say: what only the daemon knows, and what the sub-process looked up. */
@@ -82,11 +84,12 @@ export function findings(board: PlannerBoard, facts: PatrolFacts, now: number): 
     const parent = t.parent ? board.tasks.find((c) => c.project === t.project && c.id === t.parent) : undefined;
     // A healer's card belongs to no goal, and is Patrol's in both modes.
     const healer = !!(parent ?? t).fault;
-    if (mode === "automatic" && !healer && !(t.goalId && inRun.has(t.goalId))) continue;
+    // t150: every other card is looked at too, and stays the operator's: as on Manual.
+    const auto = healer || (mode === "automatic" && !!t.goalId && inRun.has(t.goalId));
     // A backlog card has no session that could hang; a parked one is left alone, with its crews.
     if ((t.stage !== "planning" && t.stage !== "progress") || t.parked || (parent?.parked && !hasEnded(parent))) continue;
-    const found = look(t, board, healer ? "automatic" : mode, facts, now);
-    if (found) out.push({ project: t.project, task: t.id, ...found });
+    const found = look(t, board, auto ? "automatic" : "manual", facts, now);
+    if (found) out.push({ project: t.project, task: t.id, ...found, ...(auto ? { run: true as const } : {}) });
   }
   return out;
 }

@@ -48,8 +48,22 @@ export function isChildClaudeHook(startPid: number, read: ProcReader, maxDepth =
   return false;
 }
 
+/**
+ * `claude -p` (or an SDK app). Claude sets this itself, whatever it inherited, and squadrant opens only interactive
+ * sessions with a role: so it is a child, also when it was detached and no claude is left above it (#1460). Costs nothing.
+ */
+export const isHeadlessClaude = (env: NodeJS.ProcessEnv): boolean => !!env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk");
+
 let cached: boolean | undefined;
 /** This hook process is a child session's hook (#1199). One `ps` snapshot per process, shared by every gate. */
 export function thisHookIsChildClaude(): boolean {
-  return (cached ??= isChildClaudeHook(process.ppid, snapshotProcReader()));
+  return (cached ??= isHeadlessClaude(process.env) || isChildClaudeHook(process.ppid, snapshotProcReader()));
 }
+
+const ROLE_ENV = ["SQUADRANT_CREW_TASK_ID", "SQUADRANT_PLANNER_TASK", "SQUADRANT_SIDE_NAME", "SQUADRANT_ROLE"];
+/**
+ * Must this hook stay silent, because the role in its environment is its parent's? `everyTool`: it runs on every tool
+ * call, where the process list (about 30 ms) is too much. A session without a role is never asked about.
+ */
+export const speaksForParent = (everyTool: boolean): boolean =>
+  ROLE_ENV.some((k) => process.env[k]) && (everyTool ? isHeadlessClaude(process.env) : thisHookIsChildClaude());

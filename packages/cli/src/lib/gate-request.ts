@@ -2,6 +2,7 @@
 // commands/gate.ts so that a hook loads it only when a prompt is there.
 import { sendRequest } from "@squadrant/core";
 import { reportPermissionWaiting } from "./captain-receipts.js";
+import { speaksForParent } from "./captain-own-session.js";
 import {
   GateDecisionCache,
   createSquadrantAutoGate,
@@ -225,7 +226,7 @@ export async function runGateHook(event: string): Promise<void> {
     env: process.env,
     stdout: (s) => process.stdout.write(s),
     sendEvent: async (project, ev) => {
-      await sendRequest(SOCK, { kind: "event", project, event: ev });
+      if (!speaksForParent(false)) await sendRequest(SOCK, { kind: "event", project, event: ev });
     },
     reportWaiting: () => reportPermissionWaiting(payload),
   });
