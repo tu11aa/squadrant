@@ -60,6 +60,27 @@ describe("runConfigCheck", () => {
     expect(onDisk._squadrantVersion).toBe("0.5.3");
     expect(onDisk.defaults.roles.crew.model).toBe("opus");
   });
+
+  it.each([
+    { name: "no flags", fix: false, accept: false },
+    { name: "--fix", fix: true, accept: false },
+    { name: "--accept", fix: false, accept: true },
+  ])("does not write a config that is in sync and already stamped ($name, #1280)", ({ fix, accept }) => {
+    writeUser((c) => { c._squadrantVersion = "0.5.3"; });
+    const old = new Date("2020-01-01T00:00:00Z");
+    fs.utimesSync(cfgPath, old, old);
+    const before = fs.readFileSync(cfgPath, "utf-8");
+    const res = runConfigCheck({ configPath: cfgPath, pkgVersion: "0.5.3", fix, accept });
+    expect(res.stamped).toBe(true);
+    expect(fs.statSync(cfgPath).mtimeMs).toBe(old.getTime());
+    expect(fs.readFileSync(cfgPath, "utf-8")).toBe(before);
+  });
+
+  it("stamps a config that is in sync once after an upgrade (#1280)", () => {
+    writeUser((c) => { c._squadrantVersion = "0.5.2"; });
+    runConfigCheck({ configPath: cfgPath, pkgVersion: "0.5.3", fix: false, accept: false });
+    expect(JSON.parse(fs.readFileSync(cfgPath, "utf-8"))._squadrantVersion).toBe("0.5.3");
+  });
 });
 
 describe("runConfigGet / runConfigSet (dotted path)", () => {

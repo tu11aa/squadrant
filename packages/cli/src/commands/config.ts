@@ -44,7 +44,8 @@ export function runConfigCheck(opts: ConfigCheckOptions): ConfigCheckResult {
     stamped = true;
   }
 
-  if (opts.fix || opts.accept || stamped) {
+  // #1280: a write that changes nothing could undo what another process wrote since the read.
+  if (JSON.stringify(working) !== JSON.stringify(raw)) {
     writeConfigFileSync(opts.configPath, JSON.stringify(working, null, 2) + "\n");
   }
 

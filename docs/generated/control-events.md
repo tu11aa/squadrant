@@ -8,7 +8,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 | Variant | Producers | state-machine.ts | reduce.ts allowlist | telegram formatter |
 |---|---|---|---|---|
 | `task.started` | 10 | ✓ | ✓ | — |
-| `task.progress` | 13 | ✓ | ✓ | — |
+| `task.progress` | 14 | ✓ | ✓ | — |
 | ⚠ `heartbeat` | 0 (known zombie) | ✓ | ✓ | — |
 | `task.blocked` | 8 | ✓ | ✓ | ✓ |
 | `task.review` | 1 | ✓ | ✓ | ✓ |
@@ -51,7 +51,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/headless-launcher.ts:58
   - packages/agents/src/interactive/claude.ts:739
   - packages/agents/src/interactive/claude.ts:772
-  - packages/agents/src/interactive/claude.ts:799
+  - packages/agents/src/interactive/claude.ts:801
+  - packages/agents/src/interactive/claude.ts:803
   - packages/cli/src/commands/hooks.ts:60
   - packages/cli/src/commands/hooks.ts:62
   - packages/cli/src/squadrantd.ts:586
@@ -142,7 +143,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/shutdown.ts:124
   - packages/core/src/crew-spawn.ts:1556
 - `task.first-turn.confirmed`
-  - packages/agents/src/interactive/claude.ts:804
+  - packages/agents/src/interactive/claude.ts:808
   - packages/cli/src/commands/hooks.ts:66
   - packages/core/src/crew-spawn.ts:905
   - packages/core/src/crew-spawn.ts:991
