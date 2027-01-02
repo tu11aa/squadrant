@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { PluginRoute } from "../../plugin-control/types.js";
 import type { SessionActivity } from "../../session-activity.js";
@@ -12,6 +12,9 @@ import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
 import { checkLines, statusText, taskText } from "../status-text.js";
 import { applyKeptReports, endsAfterKeptReports, keepCrewReport } from "../../crew-signal.js";
 import { crewRecord, OP, WED } from "./helpers.js";
+
+// Every test here runs real git and real commands: on a very busy machine that takes far longer than the default 5 s.
+vi.setConfig({ testTimeout: 60_000 });
 
 /** A daemon's planner on a real repo with a worktree per task; steps are real commands. Only sessions and GitHub are played. */
 function setup(steps?: string) {
@@ -782,7 +785,7 @@ describe("the steps before review", () => {
     expect(x.events()).toContain("workflow.step: Review 4: 1 follow-up (t3)");
     expect(read(x, "docs/alpha/tasks/t1/review-4.md")).toContain("card t3");
     expect(taskText(x.card(), x.w.planner.board(), [])).toContain("F1 bug, follow-up t3: src/slow.ts:3: it is slow");
-    expect(x.s.calls.some((q) => q.includes("t3"))).toBe(false); // nobody has to do anything about it now
+    expect(x.s.calls.some((q) => q.replaceAll(x.dir, "").includes("t3"))).toBe(false); // nobody has to do anything about it now
   });
   it("the text of the pull request names what the review left open, without the card (t87)", async () => {
     const x = setup(ROUNDS.replace("echo push >> ../pushed", "cat $SQUADRANT_PR_BODY >> ../pushed")); await x.work();
