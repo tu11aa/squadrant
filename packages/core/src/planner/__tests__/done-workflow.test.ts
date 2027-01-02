@@ -861,7 +861,7 @@ describe("the steps before review", () => {
     expect(x.card().rounds!.n).toBe(5);
     expect(x.card().waiting?.kind).toBe(level === "bug" ? "finished" : "workflow");
     expect(x.card("t2")?.title).toBe(level === "bug" ? "Follow-up of t1: new 4" : undefined);
-  }, 15_000);
+  });
   it("a round does not touch the count of the steps that failed, and they do not touch its tries (t86)", async () => {
     const x = setup(ROUNDS.replace("run: echo push >> ../pushed", "run: test -f ../green")); await x.work();
     plays(x, {}); await x.report(); await x.sentBack("t1", 1);
