@@ -350,7 +350,7 @@ export interface PlannerTask {
   setup?: PlannerSetup;
   question?: PlannerQuestion;
   /** `proto`: a page, or a folder with an index.html. */
-  plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number; /** The verdict of a healer's plan: exactly one of them, with the reason. */ safe?: string; danger?: string; /** Patrol accepted it, not the operator. */ acceptedBy?: "patrol" };
+  plan?: { note: string; /** t73: there is no plan, and why: its captain built one clear change at once. */ skipped?: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number; /** The verdict of a healer's plan: exactly one of them, with the reason. */ safe?: string; danger?: string; /** Patrol accepted it, not the operator. */ acceptedBy?: "patrol" };
   planReview?: PlannerPlanReview;
   finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck; /** Its steps before review had one marked as the review by a fresh agent, and it passed. */ reviewed?: true };
   /** A crew's work was checked; kept until its signal arrives. */
@@ -523,7 +523,7 @@ export type PlannerEventKind =
   | "report.asked-for" | "report.missing"
   | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.compacted" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
-  | "plan.ready" | "plan.accepted" | "plan.revise" | "plan.reviewed"
+  | "plan.ready" | "plan.accepted" | "plan.skipped" | "plan.revise" | "plan.reviewed"
   | "report.finished" | "report.gave-up" | "report.refused" | "report.taken-back"
   | "workflow.started" | "workflow.step" | "workflow.failed" | "workflow.sent-back"
   | "message.delivered" | "message.not-delivered"
@@ -590,6 +590,8 @@ export type PlannerAction =
   // reports of the session that holds the task
   /** `safe` or `danger`, with the reason: only for a card that Patrol made for a fault, and there exactly one of them. */
   | { type: "report.plan-ready"; id: string; note: string; path?: string; proto?: string; handoff?: string; safe?: string; danger?: string }
+  /** t73: one clear change needs no plan. Only from the captain of a session the operator opened, never on a card automatic mode decides for. */
+  | { type: "report.no-plan"; id: string; why: string }
   /** `mustWait`: only the operator may answer it, also in automatic mode. */
   | { type: "report.ask"; id: string; question: string; mustWait?: boolean }
   /** A choice made for the operator while they are away. */
@@ -602,7 +604,8 @@ export type PlannerAction =
   | { type: "report.step-failed"; id: string; reason: string }
   | { type: "report.gave-up"; id: string; reason: string }
   // sessions
-  | ({ type: "session.take"; as: "captain" | "crew"; id?: string; title?: string; text?: string; why?: string } & PlannerSessionRef)
+  /** The session becomes the captain of the task (t73). */
+  | ({ type: "session.take"; id?: string; title?: string; text?: string } & PlannerSessionRef)
   | { type: "session.adopt"; sessionId: string; title?: string }
   | { type: "session.dismiss"; sessionId: string }
   // goals

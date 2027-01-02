@@ -143,7 +143,8 @@ const holderSays = (t: PlannerTask) => `${t.holder?.role ?? "session"} "${t.hold
 const DAEMON: PlannerActor = { role: "daemon", via: "daemon" };
 const PATROL: PlannerActor = { role: "daemon", via: "patrol" };
 /** These say that the card moved on: what patrols tried before is forgotten. */
-const PROGRESS: ReadonlySet<PlannerEventKind> = new Set(["plan.ready", "plan.accepted", "question.asked", "question.answered", "report.decided", "report.finished", "report.gave-up", "fault.cause"]);
+const PROGRESS: ReadonlySet<PlannerEventKind> = new Set(["plan.ready", "plan.accepted", "plan.skipped", "question.asked", "question.answered", "report.decided", "report.finished", "report.gave-up", "fault.cause"]);
+const ABOUT_PLAN: ReadonlySet<PlannerEventKind> = new Set(["plan.ready", "plan.accepted", "plan.skipped", "plan.revise"]);
 /** A question between a crew and its captain moves the captain on as well. */
 const ABOUT_QUESTION: ReadonlySet<PlannerEventKind> = new Set(["question.asked", "question.answered", "question.passed-up"]);
 const ASK_AGAIN = (id: string) => `A patrol found your turn ended with nothing reported on ${id}. Report now: report.ask (you need the operator), report.plan-ready (a plan waits for a yes), report.finished or report.gave-up, with planner_do or your crew signal. If you are not done, go on with the task.`;
@@ -369,7 +370,11 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (as) place(t, as, by);
     return { kind: as ? "start" : "judge", project: t.project, task: t.id };
   }
+  /** t73: that a plan was not needed was the word of one captain; whoever comes next makes one. */
+  function planAgain(t: PlannerTask): void { if (t.plan?.skipped) delete t.plan; }
   function place(t: PlannerTask, as: "captain" | "crew", by: PlannerActor): void {
+    // Without a plan only its own captain builds, and never for automatic mode (t73).
+    if (isAuto(t) || (t.holder && t.holder.role !== as)) planAgain(t);
     // An accepted plan stays accepted: a captain that comes back goes on building.
     t.stage = as === "captain" && !t.plan?.acceptedAt ? "planning" : "progress";
     // A different role is a new session; the same one is reopened.
@@ -492,9 +497,9 @@ export function createPlannerEngine(deps: EngineDeps) {
    * t94: the card that it would start on, when that has to be found, for one who may start it: a running session that takes the card, or a
    * crew by hand. Undefined: no branch to look at. Throws like the request itself would.
    */
-  function startsFrom(project: string, id: string, how: { take: "captain" | "crew" } | "crew", asked: PlannerActor): PlannerTask | undefined {
-    if (how !== "crew") authorize({ type: "session.take", id, as: how.take } as PlannerAction, asked, project);
-    const t = how === "crew" ? crewable(project, id, asked) : takeable(project, id, how.take);
+  function startsFrom(project: string, id: string, how: "take" | "crew", asked: PlannerActor): PlannerTask | undefined {
+    if (how !== "crew") authorize({ type: "session.take", id } as PlannerAction, asked, project);
+    const t = how === "crew" ? crewable(project, id, asked) : takeable(project, id);
     const cards = store.list(project);
     return t.checksGoal || !stacks(project) || !needsAnswer(t, cards) ? undefined : buildsOn(t, cards).on;
   }
@@ -708,13 +713,14 @@ export function createPlannerEngine(deps: EngineDeps) {
     return { message: `${t.id} is saved. The daemon starts a ${role} for it, in the tab ${tabFor(t, role)}.`, task: t };
   }
 
-  /** The card a running session asks for. Throws why it cannot have it. */
-  function takeable(project: string, id: string, as: "captain" | "crew"): PlannerTask {
+  /** The card a running session asks for, to be its captain. Throws why it cannot have it. */
+  function takeable(project: string, id: string): PlannerTask {
     const t = need(project, id);
     if (t.stage === "done" || t.stage === "dropped") throw new Error(`${t.id} is ${t.stage}; reopen it first`);
+    const parent = t.parent && need(project, t.parent);
+    if (parent) throw new Error(`${t.id} is a step of ${parent.id} "${parent.title}"; a step is built by a crew of that card's captain. Take ${parent.id}, or have ${t.id} started by its captain.`);
     if (inSetup(t)) throw new Error(`${t.id} is being started`);
     if (live(t)) throw new Error(`${t.id} is held by ${holderSays(t)}`);
-    if (as === "captain" && t.parent) throw new Error("a child task runs on a crew; two levels only");
     return t;
   }
   /** The card a crew is started on by hand. Throws why it cannot be. */
@@ -732,9 +738,9 @@ export function createPlannerEngine(deps: EngineDeps) {
   function take(project: string, a: Extract<PlannerAction, { type: "session.take" }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
     let t: PlannerTask;
     if (a.id) {
-      t = takeable(project, a.id, a.as);
+      t = takeable(project, a.id);
       standOn(t);
-      delete t.holder;
+      delete t.holder; planAgain(t);
     } else {
       if (!a.title) throw new Error("say which task (id) or give a title for a new one");
       t = blank(project, a.title, a.text ?? a.title, by);
@@ -742,18 +748,16 @@ export function createPlannerEngine(deps: EngineDeps) {
       log(t, "task.created", `Created from a session: ${t.title}`, by);
       deps.copy?.(t, "brief");
     }
-    t.difficulty = a.as === "captain" ? "hard" : "easy";
-    if (a.why) t.difficultyWhy = a.why;
-    beginSetup(t, a.as, by);
+    beginSetup(t, "captain", by);
     const { sessionId, agent, cwd, socket, workspaceId, surfaceId } = a;
     t.holder = {
-      role: a.as, name: sessionName(t.id, t.title), agent, sessionId, cwd, startedBy: by, startedAt: deps.now(),
+      role: "captain", name: sessionName(t.id, t.title), agent, sessionId, cwd, startedBy: by, startedAt: deps.now(),
       ...(socket ? { socket } : {}), ...(workspaceId && surfaceId ? { pane: { workspaceId, surfaceId } } : {}),
     };
     t.told = toldFacts(t, goalOf(t), isAuto(t));
-    save(t, "session.taken", `A running session took it as ${a.as}`, by);
+    save(t, "session.taken", "A running session took it as its captain", by);
     effects.push({ kind: "into-role", project, task: t.id });
-    return { message: `You hold ${t.id} as its ${a.as}. End your turn now: this session restarts in place, with the same conversation, into the ${a.as} role.`, task: t };
+    return { message: `You hold ${t.id} as its captain. End your turn now: this session restarts in place, with the same conversation, into the captain role.`, task: t };
   }
 
   function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" | "mode.set" | "settings.set" | "workflow.save" | "patrol.run" | "workflow.add-review" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
@@ -1104,6 +1108,19 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "plan.ready", `Plan ready: ${a.note}`, by);
         if (t.fault && !t.fault.yours && a.safe) return { message: "Recorded. Patrol accepts a safe plan by itself; end your turn, you are told to build.", task: t };
         return { message: "Recorded. The operator sees that the plan waits; go on when the operator accepts it in this tab.", task: t };
+      }
+      case "report.no-plan": {
+        const no = (why: string): never => { throw new Error(`refused: ${why}. Report a plan instead (report.plan-ready)`); };
+        if (t.holder?.role !== "captain" || t.holder.startedBy.role !== "session") no(`only the captain of a session the operator opened builds ${t.id} without a plan`);
+        if (t.fault) no(`Patrol made ${t.id}, and its plan carries the verdict`);
+        if (isAuto(t)) no(`automatic mode decides for ${t.id}, and it needs a plan`);
+        if (t.stage !== "planning") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}, not in Planning`);
+        if (t.plan) throw new Error(`a plan of ${t.id} waits for the operator; their answer counts`);
+        if (store.events(t.project, { task: t.id }).filter((e) => ABOUT_PLAN.has(e.kind)).at(-1)?.kind === "plan.revise") no(`the operator sent the plan of ${t.id} back and waits for a changed one`);
+        t.stage = "progress";
+        t.plan = { note: "", skipped: a.why, at: deps.now(), acceptedAt: deps.now() };
+        save(t, "plan.skipped", `Builds without a plan: ${a.why}`, by);
+        return { message: "Recorded. The operator sees on the card that there is no plan, and why. Build it now. If it turns out to be more than one clear change, stop and report a plan (report.plan-ready).", task: t };
       }
       case "report.ask": {
         mustRun();
@@ -1652,7 +1669,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       } else if (to === "progress") {
         authorize({ type: "task.accept-plan", id: t.id }, by, t.project);
         // A crew plans nothing: an acceptance left here would let a later captain skip its plan.
-        if (as === "captain") t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() };
+        if (as === "captain") { t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() }; delete t.plan.skipped; }
       }
       return start(t, as, by, effects);
     }
@@ -2162,6 +2179,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       // Once squadrant launches it, it listens on the socket of its side record; it leaves the operator's own tab
       // unless it is restarted right there.
       const pane = inPlace ? t.holder?.pane : undefined;
+      // Another conversation than the one that wanted no plan (t73).
+      if (t.plan?.skipped && t.holder?.sessionId !== h.sessionId) { planAgain(t); if (h.role === "captain") t.stage = "planning"; }
       t.holder = { ...h, ...(pane ? { pane } : {}) };
       delete t.end; delete t.closedAt; turnOver(t); // what its captain was told of its last turn still holds
       t.told = toldFacts(t, goalOf(t), isAuto(t));

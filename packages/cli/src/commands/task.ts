@@ -9,6 +9,7 @@ import {
 } from "@squadrant/shared";
 import { addDays, dayOf, eventsText, goalLine, loadWorkflow, phaseLines, plannerActionHelp, statusText, taskText, workflowPath } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
+import { captainChange } from "../lib/captain-model.js";
 import { plannerFind } from "../lib/planner-find.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { planReview, taskReview } from "../lib/task-review.js";
@@ -39,13 +40,16 @@ async function send(o: Opts, action: PlannerAction): Promise<PlannerReply> {
 const PROJECT = ["--project <name>", "project (default: the one this directory belongs to)"] as const;
 const WORD = ["--word <text>", "a session that passes on the operator's decision quotes the operator here"] as const;
 
-/** One verb: its arguments, its options and the action it sends. */
-function verb(parent: Command, usage: string, description: string, build: (args: string[], o: Opts) => PlannerAction | Promise<PlannerAction>, options: (readonly [string, string])[] = []): void {
+/** One verb: its arguments, its options and the action it sends. `also`: one more line for people, after the reply. */
+function verb(parent: Command, usage: string, description: string, build: (args: string[], o: Opts) => PlannerAction | Promise<PlannerAction>, options: (readonly [string, string])[] = [], also?: () => string | undefined): void {
   const c = parent.command(usage).description(description).option(...PROJECT).option("--json", "print the reply as JSON").option(...WORD);
   for (const o of options) c.option(...o);
   c.action(async (...all: unknown[]) => {
     const cmd = all.at(-1) as Command;
-    await send(cmd.opts() as Opts, await build(cmd.args, cmd.opts() as Opts));
+    const o = cmd.opts() as Opts;
+    await send(o, await build(cmd.args, o));
+    const more = o.json ? undefined : also?.();
+    if (more) console.log(more);
   });
 }
 
@@ -103,6 +107,7 @@ verb(taskCommand, "link <id> <goal>", "Link a task to a goal ('none' takes it of
 verb(taskCommand, "due <id> <day>", "Set the due date: today, tomorrow, YYYY-MM-DD, or none", (a) => ({ type: "task.due", id: a[0], due: a[1] === "none" ? null : dayArg(a[1]) }));
 // what the session that holds a task reports
 verb(taskCommand, "plan-ready <id> <note>", "(captain) The plan waits for the operator", (a, o) => given({ type: "report.plan-ready" as const, id: a[0], note: a[1], path: s(o, "path"), proto: s(o, "proto"), handoff: s(o, "handoff") }), [["--path <file>", "where the plan is written"], ["--proto <path>", "a prototype: a page, or a folder with an index.html"], ["--handoff <text>", "what to build from: decisions, dead ends, the first step"]]);
+verb(taskCommand, "no-plan <id> <why>", "(captain) One clear change: build it without a plan. Only in a session the operator opened", (a) => ({ type: "report.no-plan", id: a[0], why: a[1] }));
 verb(taskCommand, "ask <id> <question>", "(captain, crew) A question for the operator", (a, o) => given({ type: "report.ask" as const, id: a[0], question: a[1], mustWait: o.mustWait ? true : undefined }), [["--must-wait", "only the operator may answer it, also in automatic mode: it cannot be undone, or lies outside the task"]]);
 verb(taskCommand, "decided <id> <choice>", "(captain, crew) A choice you made for the operator while automatic mode is on", (a, o) => {
   if (!s(o, "picked") || !s(o, "why")) throw new Error("pass --picked and --why");
@@ -122,17 +127,16 @@ verb(taskCommand, "step-done <id> <note>", "(captain, crew) The step of the Done
 verb(taskCommand, "step-failed <id> <reason>", "(captain, crew) That step cannot be done", (a) => ({ type: "report.step-failed", id: a[0], reason: a[1] }));
 verb(taskCommand, "gave-up <id> <reason>", "(captain, crew) It cannot be done", (a) => ({ type: "report.gave-up", id: a[0], reason: a[1] }));
 // sessions
-verb(taskCommand, "take [id]", "Run inside a session: it takes a task (or a new one with --title) and becomes its captain or crew", (a, o) => {
+verb(taskCommand, "take [id]", "Run inside a session: it takes a task (or a new one with --title) and becomes its captain", (a, o) => {
   const env = process.env;
   if (!env.CLAUDE_CODE_SESSION_ID) throw new Error("run this inside the session that takes the task (no CLAUDE_CODE_SESSION_ID here)");
   if (env.SQUADRANT_CREW_TASK_ID || env.SQUADRANT_PLANNER_TASK || env.SQUADRANT_ROLE || (env.SQUADRANT_SIDE_SESSION && env.SQUADRANT_SIDE_ROLE !== "captain")) throw new Error("this session already has a role in squadrant");
-  if (!o.captain === !o.crew) throw new Error("pass --captain (hard) or --crew (easy)");
   return given({
-    type: "session.take" as const, as: o.captain ? "captain" as const : "crew" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), why: s(o, "why"),
+    type: "session.take" as const, id: a[0], title: s(o, "title"), text: s(o, "text"),
     sessionId: env.CLAUDE_CODE_SESSION_ID, agent: "claude", cwd: process.cwd(),
     socket: env.CLAUDE_CODE_MESSAGING_SOCKET, workspaceId: env.CMUX_WORKSPACE_ID, surfaceId: env.CMUX_SURFACE_ID,
   });
-}, [["--captain", "the task is hard"], ["--crew", "the task is easy"], ["--title <text>", "title of a new task"], ["--text <text>", "the whole task"], HARD_OPTIONS[2]]);
+}, [["--title <text>", "title of a new task"], ["--text <text>", "the whole task"]], () => captainChange(process.env.CLAUDE_CODE_SESSION_ID!, process.cwd()));
 verb(taskCommand, "adopt <session>", "Make a running session without a task into one", (a, o) => given({ type: "session.adopt" as const, sessionId: a[0], title: s(o, "title") }), [["--title <text>", "title of the task"]]);
 verb(taskCommand, "ignore <session>", "Stop listing a session without a task", (a) => ({ type: "session.dismiss", sessionId: a[0] }));
 verb(taskCommand, "do <action>", "Send one action as JSON", (a) => JSON.parse(a[0]) as PlannerAction);

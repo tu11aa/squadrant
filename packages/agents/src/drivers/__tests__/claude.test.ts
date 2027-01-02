@@ -40,6 +40,11 @@ describe("claude driver", () => {
     });
     expect(cmd).toContain("--model opus");
   });
+  it("quotes a model name the shell would read as something else (t73)", () => {
+    const of = (model: string) => driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "captain", model });
+    expect(of("opus[1m]")).toContain("--model 'opus[1m]'");
+    expect(of("claude-fable-5-2")).toContain("--model claude-fable-5-2");
+  });
 
   it("adds --dangerously-skip-permissions when autoApprove", () => {
     const cmd = driver.buildCommand({

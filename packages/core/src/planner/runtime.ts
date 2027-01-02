@@ -1310,7 +1310,7 @@ export function createPlanner(deps: PlannerDeps) {
     }
   }
   /** The same for a session that is there already, or a crew started by hand: refused before anything is on the card. */
-  async function mayStart(project: string, id: string, how: { take: "captain" | "crew" } | "crew", by: PlannerActor): Promise<void> {
+  async function mayStart(project: string, id: string, how: "take" | "crew", by: PlannerActor): Promise<void> {
     if (!stacks(project)) return;
     const lower = engine.startsFrom(project, id, how, by), t = store.get(project, id)!, why = lower && await lacksMerged(t, lower);
     if (why) throw new Error(`${id} "${t.title}" cannot start yet: ${why}. Try again after that`);
@@ -1563,7 +1563,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** The door as the outside uses it: finished work is looked at before the report counts. */
   async function door(project: unknown, action: unknown, by: unknown): Promise<PlannerReply> {
     const a = parseAction(action);
-    if (a.type === "session.take" && a.id) { const p = need(project); drain(); runningIn(p, a.sessionId); await mayStart(p, a.id, { take: a.as }, parseActor(by)); }
+    if (a.type === "session.take" && a.id) { const p = need(project); drain(); runningIn(p, a.sessionId); await mayStart(p, a.id, "take", parseActor(by)); }
     if (a.type !== "report.finished") return act(project, action, by);
     const p = need(project);
     drain();
@@ -1655,7 +1655,9 @@ export function createPlanner(deps: PlannerDeps) {
     startOk: (project: string, id: string) => internal.stepOk(need(project), id, "start"),
     holder: (project: string, id: string, h: Omit<PlannerHolder, "startedBy" | "startedAt">, inPlace = false) => {
       const t = store.get(need(project), id);
-      return internal.holder(project, id, { ...h, startedBy: t?.holder?.startedBy ?? { role: "daemon", via: "daemon" }, startedAt: deps.now() }, inPlace);
+      // Who opened a session holds for that conversation; a new one is the daemon's (t73).
+      const same = !!h.sessionId && t?.holder?.sessionId === h.sessionId;
+      return internal.holder(project, id, { ...h, startedBy: same ? t.holder!.startedBy : { role: "daemon", via: "daemon" }, startedAt: deps.now() }, inPlace);
     },
     captainSent: (project: string, crewTaskId: string, text: string, by: unknown, sentAt?: number) => captainSent(need(project), { crewTaskId }, text, by, sentAt),
     prompted, answered, scheduled, stopped, carried,

@@ -9,6 +9,7 @@ import {
 import { cmuxLocal } from "@squadrant/workspaces";
 import { squadrantdCall } from "../commands/crew-control.js";
 import { sideDeps } from "../commands/side.js";
+import { captainChange, captainRunsOn } from "./captain-model.js";
 
 /** The line that starts the session again as a captain. From here on it is a side session of the project. */
 export async function joinLaunchLine(j: Omit<SessionJoin, "pane"> & Partial<Pick<SessionJoin, "pane">>): Promise<string> {
@@ -17,10 +18,10 @@ export async function joinLaunchLine(j: Omit<SessionJoin, "pane"> & Partial<Pick
   rmSync(sideStateDir(stateRoot(), j.project, j.name), { recursive: true, force: true });
   const rec: SideRecord = {
     name: j.name, project: j.project, role: "captain", topic: "a session the operator opened", agent: "claude", cwd: j.cwd, sessionId: j.sessionId,
-    ...(j.pane ? { pane: j.pane } : {}), state: "open", createdAt: now, lastActiveAt: now,
+    ...(j.pane ? { pane: j.pane } : {}), joined: true, state: "open", createdAt: now, lastActiveAt: now,
   };
   writeSideRecord(stateRoot(), rec);
-  const { config, deps } = sideDeps(j.project, rec.agent, rec.role, rec.topic, rec.name, true);
+  const { config, deps } = sideDeps(j.project, rec.agent, rec.role, rec.topic, rec.name, { withoutTask: true, runsOn: captainRunsOn(j.sessionId, j.cwd) });
   const socket = pinSideSocket(rec);
   const { initPath } = writeSideInitPrompt({
     stateRoot: stateRoot(), project: j.project, name: j.name,
@@ -42,13 +43,14 @@ export async function runCaptainJoin(project: string, name?: string, env: NodeJS
   const sessionId = env.CLAUDE_CODE_SESSION_ID;
   if (!sessionId) throw new Error("run this inside the Claude session that joins (no CLAUDE_CODE_SESSION_ID here). In another agent, write a handoff file and run: squadrant captain open --brief-file <file>");
   if (env.SQUADRANT_CREW_TASK_ID || env.SQUADRANT_PLANNER_TASK || env.SQUADRANT_ROLE || env.SQUADRANT_SIDE_SESSION) throw new Error("this session already has a role in squadrant");
+  const change = captainChange(sessionId, cwd), changes = change ? ` ${change}` : "";
   if (env.CMUX_WORKSPACE_ID && env.CMUX_SURFACE_ID) {
     const r = (await squadrantdCall({ kind: "session-join", project, sessionId, ...(name ? { name } : {}), workspaceId: env.CMUX_WORKSPACE_ID, surfaceId: env.CMUX_SURFACE_ID })) as { name: string };
-    return `✔ This session becomes the captain "${r.name}" of ${project}. End your turn now: it restarts in this tab, with the same conversation.`;
+    return `✔ This session becomes the captain "${r.name}" of ${project}. End your turn now: it restarts in this tab, with the same conversation.${changes}`;
   }
   // No tab the daemon could restart: the operator does it.
   if (projectForPath(cwd, loadConfig().projects) !== project) throw new Error(`this session runs in ${cwd}, outside ${project}`);
   const before = leaveOpenCaptain(stateRoot(), project, sessionId); // the line of an earlier try was never run
   const line = await joinLaunchLine({ project, name: openCaptainName(stateRoot(), project, name ?? before), sessionId, cwd });
-  return `This terminal is not a cmux tab, so squadrant cannot restart the session here. The operator ends it (/exit) and runs this in the same terminal; the conversation is kept:\n\n${line.slice(LAUNCH_LINE_MARKER.length)}`;
+  return `This terminal is not a cmux tab, so squadrant cannot restart the session here. The operator ends it (/exit) and runs this in the same terminal; the conversation is kept.${changes}\n\n${line.slice(LAUNCH_LINE_MARKER.length)}`;
 }

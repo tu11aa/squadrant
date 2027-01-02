@@ -9,7 +9,6 @@ const read = (path: string) => readFileSync(fileURLToPath(new URL(`../../../../.
 describe("a live check by hand keeps the runs before it", () => {
   it.each([
     "templates/task-captain.claude.md",
-    "templates/task-crew.claude.md",
     "templates/crew.claude.md",
     "templates/crew.generic.md",
     "templates/crew.opencode.md",

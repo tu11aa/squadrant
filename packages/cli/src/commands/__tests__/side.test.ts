@@ -188,7 +188,6 @@ it("a session that holds a task is named after its role and task, at start and a
   };
   expect(nameOf("captain", { kind: "new", id: "s" })).toBe("squadrant-captain-brove-t1-test-task");
   expect(nameOf("captain", { kind: "resume", id: "s" })).toBe("squadrant-captain-brove-t1-test-task");
-  expect(nameOf("crew", { kind: "resume", id: "s" })).toBe("squadrant-crew-brove-t1-test-task");
   expect(nameOf("research", { kind: "new", id: "s" })).toBeUndefined();
 });
 

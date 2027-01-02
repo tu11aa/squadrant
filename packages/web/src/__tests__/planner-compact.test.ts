@@ -40,4 +40,11 @@ describe("a captain's compact on the card", () => {
     P.openCard("alpha/t1");
     expect(layer()).toContain("<dt>Handoff</dt><dd>start &lt;at&gt; the parser</dd>");
   });
+
+  it("says in the drawer that there is no plan, and why; the badge has the short name of the model (t73)", () => {
+    const { P, pl, layer } = page({ plan: { note: "", skipped: "one <label>", at: 1, acceptedAt: 1 }, holder: { role: "captain", name: "t1-big", agent: "claude", model: "claude-fable-5-2" } });
+    expect(pl()).toContain("captain · fable-5-2");
+    P.openCard("alpha/t1");
+    expect(layer()).toContain("<dt>Plan</dt><dd>Builds without one: one &lt;label&gt;</dd>");
+  });
 });

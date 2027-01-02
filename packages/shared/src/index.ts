@@ -34,6 +34,7 @@ export * from "./lib/tool-compat.js";
 export * from "./lib/canonical-source.js";
 export * from "./lib/daily-logs.js";
 export * from "./lib/session-name.js";
+export * from "./lib/model-rank.js";
 export * from "./lib/workspace-names.js";
 export * from "./lib/state-paths.js";
 export * from "./lib/tool-signals.js";

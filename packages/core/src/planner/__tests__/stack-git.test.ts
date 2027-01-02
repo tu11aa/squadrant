@@ -305,7 +305,7 @@ describe("a third card", () => {
     for (const id of ["t1", "t2"]) await x.up(id);
     const a = x.commit(x.wt("t1"), "one", "1"); x.commit(x.wt("t2"), "two", "2"); await x.passes("t1"); await x.passes("t2"); x.merge("t1", "merge"); await x.poll();
     x.s.sessions = [{ sessionId: "mine", cwd: x.root }];
-    const take = () => x.act({ type: "session.take", id: "t3", as: "captain", sessionId: "mine", agent: "claude", cwd: x.root }, { role: "captain", via: "mcp", sessionId: "mine" });
+    const take = () => x.act({ type: "session.take", id: "t3", sessionId: "mine", agent: "claude", cwd: x.root }, { role: "captain", via: "mcp", sessionId: "mine" });
     const crew = async (by: object = OP) => x.planner.crewStarting({ project: "alpha", task: "t3", title: "Card 3", text: "x", by });
     // Who may not start it sends nobody to work.
     await expect(crew({ role: "crew", via: "cli" })).rejects.toThrow("not a child task of yours"); expect(x.card("t2").fixing).toBeUndefined();

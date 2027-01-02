@@ -49,7 +49,7 @@ describe("what the daemon says, on the board (#1314)", () => {
       .toBe('Requested, not done yet: "Random file" is dropped. A failure shows on the card.');
   });
   it("sends a pick with the words of its dialog", () => {
-    const { P, sent } = page([card("t1", { stage: "progress", column: "waiting", light: "needs", holder: { role: "crew", name: "t1", crewTaskId: "c1" }, waiting: { kind: "dialog", text: "Bash(ls)", since: 5 } })]);
+    const { P, sent } = page([card("t1", { stage: "progress", column: "waiting", light: "needs", holder: { role: "crew", name: "t1", agent: "claude", crewTaskId: "c1" }, waiting: { kind: "dialog", text: "Bash(ls)", since: 5 } })]);
     P.S.dialogs["alpha/t1"] = { since: 5, at: 1, options: ["Yes"] };
     P.ACTS.pick(P.M().by["alpha/t1"], { getAttribute: () => "0" });
     expect(sent).toEqual([{ type: "task.pick", id: "t1", option: "Yes", prompt: "Bash(ls)" }]);

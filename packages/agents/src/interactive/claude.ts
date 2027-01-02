@@ -229,6 +229,24 @@ export function findTranscript(sessionId: string, cwd: string, root = join(homed
 }
 
 /**
+ * The model and thinking level a session runs on: what its last own answer was asked with, so a `/model` typed in
+ * between counts, and a fallback of Claude to another model does not. Neither a hook nor the process says it (t73).
+ */
+export function sessionModel(transcriptPath: string): { model: string; effort?: string } | null {
+  let lines: string[];
+  try { lines = readFileSync(transcriptPath, "utf-8").split("\n"); } catch { /* harmless: no conversation file: nobody knows its model */ return null; }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"assistant"')) continue;
+    let e: { type?: string; isSidechain?: boolean; requestedModel?: unknown; effort?: unknown; message?: { model?: unknown } };
+    try { e = JSON.parse(lines[i]); } catch { /* harmless: the last line may be half written */ continue; }
+    if (e.type !== "assistant" || e.isSidechain || e.message?.model === "<synthetic>") continue;
+    const model = e.requestedModel ?? e.message?.model;
+    if (typeof model === "string" && model) return { model, ...(typeof e.effort === "string" ? { effort: e.effort } : {}) };
+  }
+  return null;
+}
+
+/**
  * I/O: read the LAST assistant message text from a Claude transcript JSONL file.
  * Kept separate from the pure detector so the detector stays trivially testable.
  * Never throws — returns null on any read/parse failure (the hook must exit 0).

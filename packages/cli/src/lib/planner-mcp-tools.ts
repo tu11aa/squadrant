@@ -1,16 +1,14 @@
-// #1298: the task-record tools of `squadrant mcp`, for a commander, a task's captain, and a session that took a task as
-// a crew. The same read and the same door as the CLI; who may do what is decided in the daemon.
+// #1298: the task-record tools of `squadrant mcp`, for a commander, a task's captain and a captain without a task. The same read and the same door as the CLI; who may do what is decided in the daemon.
 import { eventsText, plannerActionHelp, statusText, taskText } from "@squadrant/core";
 import { plannerFind } from "./planner-find.js";
 import { plannerActor, plannerBoard, plannerDo, plannerEvents } from "./planner-client.js";
 
-export type PlannerMcpRole = "commander" | "task-captain" | "task-crew" | "open-captain";
+export type PlannerMcpRole = "commander" | "task-captain" | "open-captain";
 
 /** What each role is shown; the daemon refuses the rest anyway. */
 const SHOWN: Record<PlannerMcpRole, (type: string) => boolean> = {
   commander: (t) => !t.startsWith("report.") && !["session.take", "task.answer", "chat.ask"].includes(t),
   "task-captain": (t) => t.startsWith("report.") || ["task.create", "task.edit", "task.attach", "task.merge", "task.due", "task.accept-plan", "task.done", "task.start", "task.retry", "task.resume", "task.move", "task.redo", "task.drop", "task.reopen", "task.close-session"].includes(t),
-  "task-crew": (t) => ["report.ask", "report.decided", "report.finished", "report.gave-up", "report.step-done", "report.step-failed", "task.create", "task.attach"].includes(t),
   "open-captain": (t) => t === "task.create",
 };
 

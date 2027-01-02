@@ -117,10 +117,12 @@ export interface SideRecord {
   branch?: string;
   /** claude: the session id given at spawn (`--session-id`); resume reopens it (`--resume`). */
   sessionId?: string;
-  /** #1298: the task record this session holds (role `captain`, or `crew` for a session that took a task itself). */
+  /** #1298: the task record this session holds (role `captain`). */
   plannerTask?: string;
   /** #1317: the operator's own tab, where a session that joined was restarted. A resume opens a tab of ours instead. */
   pane?: { workspaceId: string; surfaceId: string };
+  /** #1317: the operator's own session that joined: it keeps its model when it is reopened (t73). */
+  joined?: true;
   /** #1317: the folder it left when it took its task, or why it could not leave it. */
   left?: { from: string; problem?: string };
   state: SideState;
@@ -330,7 +332,7 @@ async function requireCaptain(config: SquadrantConfig, project: string, runtime:
 
 /** The line that starts a side record's agent in a shell (typed into a new tab, or into the tab an old session left). */
 export function sideLaunchLine(rec: SideRecord, config: SquadrantConfig, agentCmd: string): string {
-  const role = rec.role === "captain" || rec.role === "crew" ? rec.role : "side";
+  const role = rec.role === "captain" ? "captain" : "side";
   // #1298: the hooks and the MCP server know the task a session holds from here.
   const task = rec.plannerTask
     ? `SQUADRANT_PLANNER_TASK=${shellQuote(rec.plannerTask)} SQUADRANT_PLANNER_ROLE=${role} SQUADRANT_PANE_KEY=${shellQuote(`task:${rec.project}/${rec.plannerTask}`)} `
@@ -567,11 +569,10 @@ async function resumeSide(
   }
   const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
   const tab = (await deps.runtime.listSurfaces(captain.id)).find((s) => s.title === sideRecordTitle(rec));
-  const what = `${rec.role === "captain" ? "Captain" : rec.role === "crew" ? "Crew" : "Side session"} '${rec.name}'`;
+  const what = `${rec.role === "captain" ? "Captain" : "Side session"} '${rec.name}'`;
   claims.push(claimResume(rec.sessionId, what));
   await clearForReopen(deps, { what, sessionId: rec.sessionId, tab });
-  // A session that took a task as a crew has the worktree it was moved to (#1317).
-  if ((ownWorktree(rec) || rec.branch) && !fs.existsSync(rec.cwd)) {
+  if (ownWorktree(rec) && !fs.existsSync(rec.cwd)) {
     restoreWorktree(proj.path, rec.cwd, rec.branch ?? crewBranch(rec.name));
   }
   const initPath = input.message
