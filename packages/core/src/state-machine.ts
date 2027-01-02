@@ -51,6 +51,7 @@ function nextPendingTool(
   if (ev.note === "agent.hook.PreToolUse") return { name: ev.tool ?? "tool", since: now };
   if (
     ev.note === "posttooluse" ||
+    ev.note === QUESTION_ANSWERED_NOTE ||
     ev.note === "agent.hook.PostToolUse" ||
     // #1157: a FAILED tool call fires PostToolUseFailure instead — same close.
     ev.note === "posttoolusefailure" ||
@@ -99,6 +100,8 @@ export const EXPLICIT_BLOCK_REASON = "crew signaled blocked";
 export const PERMISSION_ECHO_REASON = "crew awaiting permission (notification hook)";
 /** #1312: the note of the task.progress that says the session's open prompt was answered. */
 export const PERMISSION_ANSWERED_NOTE = "permission-answered";
+/** #1286: the note of the task.progress of a finished AskUserQuestion call: its prompt was answered. Mirrored in the claude hook mapping. */
+export const QUESTION_ANSWERED_NOTE = "question-answered";
 
 export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskRecord {
   // task.reopened is the ONE event allowed to escape a terminal state.
@@ -163,6 +166,10 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
         if (rec.state !== "blocked" || !rec.blockedOnPermission) return rec;
         return { ...stampAttempt(base, {}, now), state: "working", question: undefined, blockedOnPermission: undefined };
       }
+      // #1286: the prompt's own tool call finishing is its answer. A block from `crew signal blocked` is not marked.
+      if (ev.note === QUESTION_ANSWERED_NOTE && rec.state === "blocked" && rec.blockedOnPrompt) {
+        return { ...stampAttempt(base, {}, now), state: "working", question: undefined, blockedOnPrompt: undefined, blockedOnPermission: undefined };
+      }
       // t114: Claude Code runs side agents of its own after a turn, and their SubagentStop arrives after the
       // Stop. It is no sign of a new turn; a real one is told by its tool calls and its own Stop.
       if (ev.note === "subagentstop" && rec.state === "awaiting-input") return rec;
@@ -195,7 +202,7 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       if (rec.state === "blocked") {
         const q = (ev.question ?? "").trim();
         if (ev.reason === EXPLICIT_BLOCK_REASON && q && q !== (rec.question ?? "").trim()) {
-          return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question, blockedOnPermission: undefined };
+          return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question, blockedOnPermission: undefined, blockedOnPrompt: undefined };
         }
         // #1312: another prompt on top of a prompt is its own thing; its echo and a repeat are not.
         if (rec.blockedOnPermission && ev.permission && ev.reason !== PERMISSION_ECHO_REASON && q && q !== (rec.question ?? "").trim()) {
@@ -203,7 +210,7 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
         }
         return { ...rec, lastHeartbeat: now, lastEvent: ev.type };
       }
-      return { ...base, state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: ev.permission };
+      return { ...base, state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: ev.permission, blockedOnPrompt: undefined };
     case "task.review":
       // #599: review-gate checkpoint. Not terminal — `crew send` (feedback)
       // or `crew approve` (task.done) are the only ways out.
@@ -292,8 +299,11 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
     case "task.delta":
       return stampAttempt(base, {}, now);  // heartbeat-only
     case "task.input.requested":
-    case "task.approval.requested":
-      return { ...stampAttempt(base, {}, now), state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: undefined };
+    case "task.approval.requested": {
+      // #1286: a prompt drawn over a `crew signal blocked` question must not take that block with it when answered.
+      const blockedOnPrompt = rec.state !== "blocked" || rec.blockedOnPermission || rec.blockedOnPrompt ? true as const : undefined;
+      return { ...stampAttempt(base, {}, now), state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: undefined, blockedOnPrompt };
+    }
     case "task.reattached":
       return stampAttempt(base, {}, now);
     case "task.first-turn.confirmed":

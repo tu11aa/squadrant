@@ -137,6 +137,8 @@ export interface TaskRecord {
   /** #1226: the current `blocked` came from a permission prompt (not a crew question), so an
    *  idle_prompt (denied/cancelled prompt, crew idle at its input) may clear it. */
   blockedOnPermission?: true;
+  /** #1286: the current `blocked` is a prompt drawn in the session (AskUserQuestion), so its answer may clear it. */
+  blockedOnPrompt?: true;
   /** #466: epoch ms when the spawn path positively confirmed the first turn was
    *  delivered (paste rendered in the box → box emptied = submitted). Unset means
    *  either the crew was spawned before this field existed, OR delivery was never
