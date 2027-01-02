@@ -88,6 +88,7 @@ One switch for the machine. Off: nothing is collected, healed or updated; a proj
 
 - Every handler that catches an error tells it or carries `harmless: <why>`; the test run finds new ones with the TypeScript parser. A list of allowed files or counts was not taken: it says nothing about the reason, and goes stale.
 - A report says itself when it counts (`first` true, left out, false) and that its call left this Mac (`outside`). Outages are dropped in the run, in one place, and only for such calls: a daemon that crashed on `ECONNRESET` still crashed.
+- A request that got no answer is known by how Go writes it, not by a list of reasons, which is never complete (2027-01-02, `unexpected EOF`). A reason that is not on the list of known outages is "worth a look" and not dropped: a certificate that is not accepted is no fault of squadrant, but somebody has to see it. No healer and no ticket.
 - What can only be told once (per process, day or outage) counts at the first time, or it never would.
 - Lines of the log that repeat are counted by two fixed numbers, a repair 20 and any other line 500 times in 24 hours. They fit a real log of 70 days, where the most frequent ordinary line comes 129 times a day; statistics would add nothing.
 - An entry under `projects` that is no project is left out in memory and stays in the file: it is the operator's to repair.

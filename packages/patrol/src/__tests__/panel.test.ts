@@ -51,6 +51,7 @@ describe("the Patrol tab", () => {
     const f = { area: "daemon", stand: "look", count: 3, projects: [] };
     expect(tags(f)).toContain(">3 cards<");
     expect(tags({ ...f, look: "line" })).toContain(">3 days<");
+    expect(tags({ ...f, look: "no-answer" })).toContain(">3 times<");
     expect(tags({ ...f, stand: "fault" })).toContain(">3 times<");
   });
   it("counts the open faults on its tab", async () => {

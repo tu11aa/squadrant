@@ -235,6 +235,41 @@ describe("collect", () => {
     expect(run(first.cursors).seen).toHaveLength(1);
   });
 
+  it("a request that got no answer is worth a look and no fault, one row per reason; a reason we know is dropped (f-b1a24294a9)", () => {
+    const first = run();
+    const at = "[squadrantd] 2027-01-02T00:00:00.000Z reactor:github:";
+    add(log,
+      `${at} github: gh not usable: Command failed: gh api user --jq .login`, 'Get "https://api.github.com/user": unexpected EOF',
+      `${at} demo/repo: Command failed: gh pr list -R demo/repo`, 'Post "https://api.github.com/graphql": unexpected EOF',
+      `${at} demo/other: Command failed: gh api repos/demo/other`, 'Get "https://api.github.com/repos/demo/other": tls: failed to verify certificate: x509: certificate signed by unknown authority',
+      `${at} demo/repo: Command failed: gh pr list -R demo/repo`, 'Post "https://api.github.com/graphql": net/http: TLS handshake timeout',
+    );
+    const { seen, plain } = run(first.cursors);
+    const eof = { area: "github", what: "a request to api.github.com got no answer: unexpected EOF", look: "no-answer", raw: true };
+    expect(seen.map((s) => s.entry)).toMatchObject([eof, eof, { ...eof, what: "a request to api.github.com got no answer: tls: failed to verify certificate: x509: certificate signed by unknown authority" }]);
+    expect(seen[0].lines![0]).toContain("gh api user");
+    expect(plain).toEqual([]);
+  });
+
+  it("a step that broke on such a request is worth a look too, with its card; a lost message stays a fault", () => {
+    const first = run();
+    const no = 'exit 1: Get "https://api.github.com/repos/a/b": unexpected EOF';
+    add(events(),
+      event("workflow.sent-back", `Wait for CI failed: ${no}`, { task: "t1", step: "Wait for CI", broke: no }),
+      event("workflow.sent-back", `Push failed: ${no}`, { task: "t2", step: "Push", said: ["Push failed"] }),
+      event("message.not-delivered", no, { task: "t3" }),
+    );
+    const { seen, refusals } = run(first.cursors);
+    expect(seen.map((s) => [s.entry.task, s.entry.area, s.entry.look])).toEqual([["t1", "done-steps", "no-answer"], ["t2", "done-steps", "no-answer"], ["t3", "messages", undefined]]);
+    expect(seen[0].lines).toEqual([`card t1: Wait for CI failed: ${no}`]);
+    expect(refusals).toEqual([]);
+  });
+
+  it("a report of a call that left this Mac is worth a look for the same reason", () => {
+    reportFault({ area: "update", what: "the check failed", error: new Error('Get "https://example.com/x": EOF'), outside: true }, { stateRoot: root });
+    expect(run().seen.map((s) => [s.entry.what, s.entry.look])).toEqual([["a request to example.com got no answer: EOF", "no-answer"]]);
+  });
+
   it("keeps what is ours: a failed write to a session, gh that cannot be used, another outcome", () => {
     const first = run();
     const at = "[squadrantd] 2027-01-02T00:00:00.000Z";

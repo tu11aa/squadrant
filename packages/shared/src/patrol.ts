@@ -37,8 +37,8 @@ export interface FaultReport {
   said?: boolean;
 }
 
-/** Worth a look, and no fault: the same refusal on many cards, or a log line that comes unusually often. */
-export type FaultLook = "cards" | "line";
+/** Worth a look, and no fault: the same refusal on many cards, a log line that comes unusually often, or a request that got no answer. */
+export type FaultLook = "cards" | "line" | "no-answer";
 
 /** One file of the inbox. */
 export interface FaultEntry {

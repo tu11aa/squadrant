@@ -139,6 +139,19 @@ describe("notAFault, for text that was read", () => {
       "claude did not answer: API Error: 503 Service Unavailable", "claude did not answer: API Error: Unable to connect to API", "API Error: Connection error.",
     ]) expect(notAFault(text), text).toBe(true);
   });
+  it("a request of gh that got no answer, whatever the reason it names", () => {
+    for (const text of [
+      'Get "https://api.github.com/user": unexpected EOF', 'Post "https://api.github.com/graphql": unexpected EOF', 'Get "https://api.github.com/user": EOF',
+      'Post "https://api.github.com/graphql": http2: client connection lost', 'Get "https://api.github.com/user": tls: failed to verify certificate: x509: certificate signed by unknown authority',
+    ]) expect(notAFault(text), text).toBe(true);
+  });
+  it("but not its words without such a request, an answer that says no, or a request inside this machine", () => {
+    for (const text of [
+      "unexpected EOF", "SyntaxError: Unexpected end of JSON input", "sh: -c: line 1: unexpected EOF while looking for matching `\"'",
+      "gh: Bad credentials (HTTP 401)", "HTTP 401: Bad credentials (https://api.github.com/graphql)", "gh: Not Found (HTTP 404)",
+      'Get "http://localhost:7878/api": unexpected EOF', 'Get "http://127.0.0.1:7878/api": EOF', 'Could not get "https://api.github.com/user"',
+    ]) expect(notAFault(text), text).toBe(false);
+  });
   it("not a step that hangs, a refusal, or another answer of GitHub", () => {
     for (const text of [
       "Wait for CI failed: timed out after 30m", "Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes", "Merge failed: ended by SIGKILL",

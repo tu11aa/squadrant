@@ -86,7 +86,7 @@ export function squadrantBuilds(root: string, version: { running(): string; inst
 export function githubIssues(root: string, gh = "gh"): ReturnType<NonNullable<NonNullable<DaemonContext["plannerHost"]>["issues"]>> {
   const call = (args: string[], stdin?: string) => new Promise<string>((resolve, reject) => {
     const child = execFile(gh, args, { cwd: root, timeout: 60_000 }, (err, out, errs) =>
-      (err ? reject(new Error(`GitHub did not take it (gh ${args.slice(0, 2).join(" ")}): ${(errs.trim() || err.message).split("\n")[0].slice(0, 300)}`)) : resolve(out.trim())));
+      (err ? reject(new Error(`GitHub did not take it (gh ${args.slice(0, 2).join(" ")}): ${(err.killed ? "operation timed out after 60 s" : errs.trim() || err.message).split("\n")[0].slice(0, 300)}`)) : resolve(out.trim())));
     child.stdin?.on("error", () => {}); // harmless: gh ended before it read all, and its own error says why
     child.stdin?.end(stdin ?? "");
   });
