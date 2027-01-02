@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -77,7 +77,6 @@ describe("GitHub updates and the commander", () => {
     await x.act({ type: "task.attach", id: "t2", url: "https://github.com/x/y/pull/2" });
     expect(x.planner.quietPrs("alpha")).toEqual([]);
     const goal = (await x.act({ type: "goal.create", text: "Ship", horizon: "week" })).goal!.id;
-    const { mkdirSync, writeFileSync } = await import("node:fs");
     mkdirSync(join(x.root, "docs", "alpha"), { recursive: true });
     writeFileSync(join(x.root, "docs", "alpha", "done.yaml"), "pre-done:\n  - run: 'true'\n    review: true\n");
     await x.act({ type: "task.link", id: "t1", goal });
@@ -157,7 +156,6 @@ describe("what a patrol does with its findings", () => {
   };
   const inRun = async (x: ReturnType<typeof setup>) => {
     const goal = (await x.act({ type: "goal.create", text: "Ship", horizon: "week" })).goal!.id;
-    const { mkdirSync, writeFileSync } = await import("node:fs");
     mkdirSync(join(x.root, "docs", "alpha"), { recursive: true });
     writeFileSync(join(x.root, "docs", "alpha", "done.yaml"), "pre-done:\n  - run: 'true'\n    review: true\n");
     await x.act({ type: "task.link", id: "t1", goal });
@@ -209,6 +207,24 @@ describe("what a patrol does with its findings", () => {
       expect(x.planner.task("alpha", "t1")!.parked?.reason).toBe(mode === "automatic" ? "it still hangs after the commander looked: seen" : undefined);
       expect(x.told()).toHaveLength(1);
     }
+  });
+
+  it("repairs a card outside the run in Automatic and tells the commander, but never parks it (t150)", async () => {
+    const x = setup();
+    await x.card();
+    mkdirSync(join(x.root, "docs", "alpha"), { recursive: true });
+    writeFileSync(join(x.root, "docs", "alpha", "done.yaml"), "pre-done:\n  - run: 'true'\n    review: true\n");
+    await on(x, "automatic"); // no goal is in the run
+    await tried(x);
+    x.s.taken = false;
+    await x.run(); expect(x.told()).toHaveLength(1);
+    await x.run();
+    await x.tick(20 * MIN); await x.run();
+    x.s.activity["captain:alpha"] = "ended";
+    await x.run();
+    expect(events(x, "patrol.repaired")).not.toEqual([]);
+    expect(x.planner.task("alpha", "t1")!.parked).toBeUndefined();
+    expect(x.patrol()!.last!.left).toHaveLength(1);
   });
 
   it("parks them at once in Automatic when the commander's session does not run, and only lists them on Manual", async () => {
